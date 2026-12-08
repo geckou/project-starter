@@ -102,8 +102,12 @@ firebase functions:secrets:set STRIPE_WEBHOOK_SECRET_STAGING
 > done
 > ```
 >
-> 既存の派生プロジェクトがこの変更を取り込むときは、**次のデプロイの前に** `_DEVELOP` / `_STAGING` の
-> 6 つを作る（作らないと本番のデプロイも落ちる）。
+> **既存の派生プロジェクトは、このドキュメントの同期だけでは環境が分かれない。** `apps/` は
+> Template Sync の対象外なので、`apps/functions/src/lib/billing.ts` / `api.ts` / `index.ts` の
+> 環境別の配線（`billingSecrets(env)` / `getBilling(env)` / `createApi(env)`）を手で移す。
+> 移したら、**次のデプロイの前に** `_DEVELOP` / `_STAGING` の 6 つを作り（作らないと本番の
+> デプロイも落ちる）、`develop-api` / `staging-api` を配り直す。配り直すまでは、配信済みの
+> `staging-api` が本番の秘密を読んだまま動く。
 >
 > ```bash
 > printf '' | firebase functions:secrets:set REVENUECAT_WEBHOOK_AUTH --data-file -
