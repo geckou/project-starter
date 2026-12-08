@@ -181,9 +181,18 @@ jobs:
             exit 0
           fi
 
-          # 直前のコミットにファイルが無い場合（mobile を足した最初の push、.ts ⇄ .js の
-          # 付け替え）は空になり、version が変わったものとして扱う
+          # 直前のコミットにファイルが無い場合（mobile を足した最初の push）は空になり、
+          # version が変わったものとして扱う。.ts ⇄ .js の付け替えでは、直前のコミットの
+          # もう一方の拡張子と比べる（付け替えだけで提出すると、審査済みの version への
+          # 再アップロードとして iOS に拒否される）
+          case "$APP_CONFIG" in
+            *.ts) OTHER_CONFIG="${APP_CONFIG%.ts}.js" ;;
+            *) OTHER_CONFIG="${APP_CONFIG%.js}.ts" ;;
+          esac
           OLD=$(git show "${BASE}:${APP_CONFIG}" 2>/dev/null | version_line || true)
+          if ! git cat-file -e "${BASE}:${APP_CONFIG}" 2>/dev/null; then
+            OLD=$(git show "${BASE}:${OTHER_CONFIG}" 2>/dev/null | version_line || true)
+          fi
           NEW=$(version_line < "$APP_CONFIG")
 
           echo "直前（${BASE}）: ${OLD:-（なし）}"
