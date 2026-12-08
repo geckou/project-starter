@@ -222,7 +222,9 @@ jobs:
           # .prettierrc.cjs が @geckou/prettier-config とプラグインを require するため
           # （node_modules が無いと読めない）。JSON に効く項目（tabWidth 2 / printWidth 80）は
           # Prettier の既定値と同じなので、結果は yarn format と変わらない
-          changed_json=$(git diff --name-only -- '*.json')
+          # sync-layers.mjs は外した層のファイルを消すことがある（renovate/mobile.json 等）。
+          # 消えたファイルを Prettier に渡すと失敗するので、--diff-filter=d で除く
+          changed_json=$(git diff --name-only --diff-filter=d -- '*.json')
           if [ -n "$changed_json" ]; then
             prettier_version=$(node -p "require('./package.json').devDependencies?.prettier ?? 'latest'")
             printf '%s\n' "$changed_json" |
