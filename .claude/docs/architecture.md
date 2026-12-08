@@ -252,7 +252,7 @@ firebase-tools 15 の `lib/frameworks/index.js` と `lib/functions/env.js` を�
 
 | 届き方 | 対象のファイル | 効くところ |
 | --- | --- | --- |
-| ビルドに埋め込まれる | Next.js の規約どおり（`.env.production.local` → `.env.local` → `.env.production` → `.env`）。`use-env.sh` の全文コピーは `.env.development.local` なので読まれず、`.env` | `NEXT_PUBLIC_*` |
+| ビルドに埋め込まれる | Next.js の規約どおり（`.env.production.local` → `.env.local` → `.env.production` → `.env`）。ローカルでは `use-env.sh` の全文コピー（`.env.production.local`）も読む。デプロイ中は退避されるので `.env` | `NEXT_PUBLIC_*` |
 | **関数の環境変数**になる | `.env` / `.env.<Firebase プロジェクト ID>` / `.env.<.firebaserc のエイリアス>` | SSR・middleware |
 | ファイルとして同梱され、実行時に Next が読む | `apps/web/.env.*` 全部（`deploy.sh` は `.env.*` を退避して同梱を防ぐ） | SSR・middleware |
 
@@ -277,23 +277,23 @@ firebase-tools 15 の `lib/frameworks/index.js` と `lib/functions/env.js` を�
 > `Failed to validate key` で止まる。`.env.<Firebase プロジェクト ID>` も同じ。
 > ビルド時の `NEXT_PUBLIC_*` は `apps/web/.env` で届くので、この経路は要らない。
 
-**`apps/web/.env.*` はデプロイ中だけ退避する。** `apps/web/.env.development.local` は `.env.<環境名>` の
+**`apps/web/.env.*` はデプロイ中だけ退避する。** `apps/web/.env.development.local` / `.env.production.local` は `.env.<環境名>` の
 全文コピーなので、そのまま同梱されると `FIREBASE_SERVICE_ACCOUNT_KEY` のようなサーバー秘密まで
 関数のソースに入る。`deploy.sh` は `firebase deploy` に入る直前に `apps/web/.env.*` を全部退避し、終了時に戻す
-（全文コピーの `.env.development.local` だけでなく、手で置いた `.env.production.local` 等も同梱されるため）。
+（全文コピーだけでなく、手で置いた `.env.test.local` 等も同梱されるため）。
 そのあいだに必要な値は `apps/web/.env` が持つ:
 
 - `next build` が読む `NEXT_PUBLIC_*`（`.env.<環境名>` からプレフィックスで機械的に拾う）
 - SSR 実行時に読むサーバー専用の値（`WEB_SSR_ENV_KEYS` の許可リスト）
 
-**apps/web の全文コピーは `.env.local` ではなく `.env.development.local` に置く（#415）。**
+**apps/web の全文コピーは `.env.local` ではなく `.env.development.local` と `.env.production.local` に置く（#415）。**
 Firebase エミュレーターでも、アダプタは `apps/web/.env.*` を SSR 関数のソースへコピーし、
 Functions エミュレーターはそのうち `.env.local` を**関数の環境変数として**読む
 （firebase-tools 15 の `lib/functions/env.js`）。全文コピーには `FIREBASE_*`
 （Mobile 用の設定・`FIREBASE_SERVICE_ACCOUNT_KEY`）が入るので、予約プレフィックスの検査に当たって
 SSR 関数の読み込みが `Failed to load environment variables from .env.local` で失敗する。
-`.env.development.local` はエミュレーターが読まず、`next dev` は読むので、ローカル開発の挙動は
-変わらない（`next build` / `next start` の本番モードは読まず、`apps/web/.env` を使う）。
+この 2 つはエミュレーターが読まない名前で、`next dev` は前者を、`next build` / `next start` は後者を
+読むので、ローカルでの挙動は変わらない。
 **`apps/web/.env.local` を手で作らないこと**
 （`use-env.sh` は以前の版が作ったものを消す）。
 

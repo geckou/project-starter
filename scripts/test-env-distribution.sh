@@ -218,7 +218,7 @@ fi
 echo ""
 echo "[3] 全文コピー（ローカル開発の next dev が読む）"
 
-for target in .env.local apps/web/.env.development.local; do
+for target in .env.local apps/web/.env.development.local apps/web/.env.production.local; do
   if require_file "$WORK/$target" "$target が生成される"; then
     if grep -q "$SECRET_VALUE" "$WORK/$target"; then
       pass "$target は全文（サーバー専用の値も含む）"
@@ -352,7 +352,7 @@ DEPLOY_ENV_CONTENT="$WORK/deploy-env-content.txt"
 export DEPLOY_SNAPSHOT DEPLOY_ENV_CONTENT
 
 # 退避をすり抜ける経路が無いか見るため、全文コピー以外も置いておく
-printf 'LEAK_CHECK=%s\n' "$SECRET_VALUE" >"$WORK/apps/web/.env.production.local"
+printf 'LEAK_CHECK=%s\n' "$SECRET_VALUE" >"$WORK/apps/web/.env.test.local"
 
 # 事前チェック（type-check / lint / test / build）は node_modules が要るので飛ばす。
 # 検証したいのは env ファイルの出し入れだけ。
@@ -426,15 +426,15 @@ else
 fi
 
 # 全文コピー以外の .env.* も同梱されるので、まとめて退避されている必要がある
-if grep -qx '.env.production.local' "$DEPLOY_SNAPSHOT" 2>/dev/null; then
-  fail "デプロイ中に apps/web/.env.production.local が残っている（同じ経路で同梱される）" \
+if grep -qxE '[.]env[.](production|test)[.]local' "$DEPLOY_SNAPSHOT" 2>/dev/null; then
+  fail "デプロイ中に apps/web/.env.production.local / .env.test.local が残っている（同じ経路で同梱される）" \
     "$(cat "$DEPLOY_SNAPSHOT")"
 else
   pass "デプロイ中は全文コピー以外の .env.* も退避されている"
 fi
 
 # 退避したものは必ず戻す。戻らないとローカル開発が壊れる
-for restored in .env.development.local .env.production.local; do
+for restored in .env.development.local .env.production.local .env.test.local; do
   if [ -f "$WORK/apps/web/$restored" ]; then
     pass "デプロイ後に apps/web/$restored が戻る"
   else

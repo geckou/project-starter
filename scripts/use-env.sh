@@ -187,10 +187,13 @@ fi
 # FIREBASE_ で始まるキー（Mobile 用の設定・FIREBASE_SERVICE_ACCOUNT_KEY）が入っており、
 # 予約プレフィックスの検査に当たって SSR 関数の読み込みごと失敗する。
 # .env.development.local はエミュレーターが読まない名前で、next dev は .env.local と
-# 同じく読むので、ローカル開発の挙動は変わらない（next build / next start の本番モードは
-# 読まず、apps/web/.env を使う）
+# 同じく読むので、ローカル開発の挙動は変わらない。
+# 本番モード（next build / next start）でのローカル確認のため .env.production.local にも置く
+# （FIREBASE_SERVICE_ACCOUNT_KEY が要る /api/session 等）。これもエミュレーターは読まない。
+# どちらもデプロイ中は deploy.sh が apps/web/.env.* ごと退避するので、関数には同梱されない
 cp ".env.${ENV}" .env.local
 cp ".env.${ENV}" apps/web/.env.development.local
+cp ".env.${ENV}" apps/web/.env.production.local
 
 # 以前の use-env.sh が書いた apps/web/.env.local を消す（全文コピーなので、残すと
 # エミュレーターがそれを読み、同じ失敗が続く）。以前もこのスクリプトが毎回
@@ -200,7 +203,7 @@ if [ -f apps/web/.env.local ]; then
   echo "[done] 以前の apps/web/.env.local を削除しました（apps/web/.env.development.local へ移行）"
 fi
 
-echo "[done] .env.${ENV} → .env.local, apps/web/.env.development.local にコピーしました"
+echo "[done] .env.${ENV} → .env.local, apps/web/.env.development.local, apps/web/.env.production.local にコピーしました"
 
 # apps/web/.env を許可リストのキーだけで生成する
 warn_unsupported_public_keys

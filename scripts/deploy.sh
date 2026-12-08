@@ -239,7 +239,7 @@ done
 # framework-backed hosting は **apps/web/.env.* を丸ごと**関数のソースへ同梱する
 # （firebase-tools 15 の lib/frameworks/index.js が glob('.env.*') でコピーし、
 # lib/deploy/functions/prepareFunctionsUpload.js の既定 ignore は dotfile を外さない）。
-# apps/web/.env.development.local は .env.<環境名> の全文コピーなので、そのままだと
+# apps/web/.env.development.local / .env.production.local は .env.<環境名> の全文コピーなので、そのままだと
 # FIREBASE_SERVICE_ACCOUNT_KEY のようなサーバー秘密まで関数に載る（#329）。
 #
 # 退避するのは全文コピーだけでなく **.env.* に一致するもの全部**。

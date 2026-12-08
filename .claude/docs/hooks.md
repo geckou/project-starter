@@ -150,7 +150,7 @@ macOS の手元でだけ壊れる。
 - どのキーがどのファイルへ行くか（許可リストのキーが載り、無いキーの行は書かれない）
 - 生成ファイルにフィクスチャの秘密が載らないこと
 - 環境を切り替えると前の値が消え、新しい値が入ること
-- **全文コピーが `apps/web/.env.development.local` に行き、`apps/web/.env.local` を作らないこと**
+- **全文コピーが `apps/web/.env.development.local` / `.env.production.local` に行き、`apps/web/.env.local` を作らないこと**
   （Firebase エミュレーターが SSR 関数の環境変数として読み、`FIREBASE_*` で失敗するため。#415）
 - **デプロイ中に `apps/web/.env.*` が退避され、終了後に戻ること**
   （`firebase` をスタブに差し替えて `deploy.sh` を実際に流し、`firebase deploy` が
