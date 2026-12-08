@@ -744,6 +744,24 @@ else
   fail "配列の firestore で production が全データベースへ配る" "$(cat "$FIREBASE_CALLS") / $(tail -5 "$DEPLOY_TREE/deploy.log")"
 fi
 
+# .firebaserc のターゲット別名（target）で指した項目は firestore:<ID> に一致しない。
+# 黙って飛ばす / 失敗するのではなく、配る前に理由を示して止める
+printf '{ "hosting": { "source": "apps/web" }, "functions": { "source": "apps/functions" }, "firestore": [{ "target": "prod-rules", "rules": "firestore.rules" }, { "database": "staging", "rules": "firestore.rules" }] }\n' \
+  >"$DEPLOY_TREE/firebase.json"
+
+for env_and_target in 'staging firestore' 'production firestore'; do
+  set -- $env_and_target
+
+  if FORCE_DEPLOY=1 run_deploy "$1" --only "$2"; then
+    fail "$1: ターゲット別名の項目があっても配った" "$(cat "$FIREBASE_CALLS")"
+  elif grep -q 'database の無い項目があります: prod-rules' "$DEPLOY_TREE/deploy.log" &&
+    ! grep -q '^deploy' "$FIREBASE_CALLS"; then
+    pass "$1: 配列の firestore にターゲット別名の項目があれば、配る前に止める"
+  else
+    fail "$1: 止まったが理由が出ていないか、配ってから止まった" "$(cat "$FIREBASE_CALLS") / $(tail -5 "$DEPLOY_TREE/deploy.log")"
+  fi
+done
+
 rm -f "$DEPLOY_TREE/.env.production"
 
 printf '{ "hosting": { "source": "apps/web" }, "functions": { "source": "apps/functions" } }\n' \

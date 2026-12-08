@@ -78,6 +78,27 @@ storage_configured() {
 # 作るのは人に任せる（→ .claude/docs/git-workflow.md「Firestore は環境ごとにデータベースを分ける」）
 FIRESTORE_CONFIG_FILES=()
 
+# firebase.json の firestore が配列で、データベースを .firebaserc のターゲット別名（target）で
+# 指している項目があれば止める。このスクリプトは firestore:<データベース ID> で配り分けるので、
+# 別名のままだと存在確認が NOT_FOUND で飛ばされ、production の firestore:(default) も一致しない。
+# 別名を実際の ID へ解決する代わりに、配列では database を直接書いてもらう
+require_firestore_array_databases() {
+  local missing
+  missing=$(node -e "
+    const { firestore } = require('./firebase.json');
+    if (!Array.isArray(firestore)) process.exit(0);
+    const entries = firestore.filter((entry) => !entry.database);
+    console.log(entries.map((entry) => entry.target || '(名前なし)').join(', '));
+  " 2>/dev/null) || return 0
+
+  if [ -n "$missing" ]; then
+    echo "[error] firebase.json の firestore に database の無い項目があります: ${missing}"
+    echo "  → 環境ごとのデータベースへ配り分けるため、各項目に database（develop / staging / (default)）を"
+    echo "     直接書いてください（.firebaserc のターゲット別名は解決しません）"
+    exit 1
+  fi
+}
+
 deploy_firestore_database() {
   local database=$1
   local lookup
@@ -520,6 +541,7 @@ for target in "${REQUESTED_TARGETS[@]}"; do
       HOSTING_TARGETS+=("$target")
       ;;
     firestore)
+      require_firestore_array_databases
       # production（(default)）。firebase.json の firestore が配列だと、firebase CLI は
       # `--only firestore` を「全データベース」と解釈し、本番のルールとインデックスで
       # develop / staging のデータベースまで上書きする（--force なので無いインデックスは消える）。
@@ -537,6 +559,7 @@ for target in "${REQUESTED_TARGETS[@]}"; do
       ;;
     firestore:*)
       # 名前付きデータベース（develop / staging）。deploy_firestore_database が配る
+      require_firestore_array_databases
       FIRESTORE_DATABASES+=("${target#firestore:}")
       ;;
     storage)

@@ -560,6 +560,15 @@ if grep -q 'EXPECTED_FIRESTORE_DATABASE=' "$REPO/scripts/use-env.sh"; then
     fi
   fi
 
+  # dotenv は行末コメントを値に含めない。読む側と同じ値で比べないと、正しい設定で止まる
+  printf 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=staging # 環境用\nFIRESTORE_DATABASE_ID="staging" # 環境用\n' >"$WORK/.env.staging"
+
+  if run_use_env staging; then
+    pass "行末コメント・引用符付きでも環境名と同じ ID として通す"
+  else
+    fail "行末コメント付きの正しい ID で止まった" "$(cat "$WORK/use-env.log")"
+  fi
+
   printf 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=develop\nFIRESTORE_DATABASE_ID=develop\n' >"$WORK/.env.staging"
 
   if run_use_env staging; then

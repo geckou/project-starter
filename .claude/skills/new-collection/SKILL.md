@@ -72,7 +72,7 @@ Functions から読み書きするときは `getDb()`（`apps/functions/src/lib/
 `...req.body` をそのままスプレッドして保存しない（`authorId` の偽装や余分なフィールドの混入を防ぐ）。
 
 ```typescript
-import { getFirestore } from 'firebase-admin/firestore'
+import { getDb } from './lib/firestore'
 import { requireAuth, type AuthenticatedRequest } from './lib/auth-middleware'
 
 // GET /posts - 一覧取得
@@ -80,7 +80,7 @@ app.get('/posts', requireAuth, async (req, res) => {
   const { uid } = req as AuthenticatedRequest
 
   try {
-    const db = getFirestore()
+    const db = getDb()
     const snapshot = await db
       .collection('posts')
       .where('authorId', '==', uid)
@@ -109,7 +109,7 @@ app.post('/posts', requireAuth, async (req, res) => {
   }
 
   try {
-    const db = getFirestore()
+    const db = getDb()
     const docRef = await db.collection('posts').add({
       title,
       content,
@@ -143,7 +143,7 @@ app.post('/posts', requireAuth, async (req, res) => {
 ### 5. テストの追加
 
 `apps/functions/tests/` に API エンドポイントのテストを追加する。
-Firebase Admin の `getAuth()` と `getFirestore()` をモックして検証する。
+Firebase Admin の `getAuth()` と `getDb()`（`./lib/firestore`）をモックして検証する。
 
 ### 6. 確認事項
 

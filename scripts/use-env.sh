@@ -100,11 +100,23 @@ read_env_value() {
     return 0
   fi
 
+  # dotenv（Next.js / Functions が読む側）と同じ値にする。引用符で囲んだ値は閉じ引用符まで、
+  # 囲まない値は行末コメント（空白 + #）を落とす。比べる値がずれると、正しい設定でも
+  # 環境の食い違いとして止まる
   local value=${line#*=}
-  value=${value%\"}
-  value=${value#\"}
-  value=${value%\'}
-  value=${value#\'}
+  case $value in
+    (\"*)
+      value=${value#\"}
+      value=${value%%\"*}
+      ;;
+    (\'*)
+      value=${value#\'}
+      value=${value%%\'*}
+      ;;
+    (*)
+      value=$(printf '%s' "${value}" | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')
+      ;;
+  esac
   printf '%s' "${value}"
 }
 
