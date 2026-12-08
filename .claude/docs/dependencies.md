@@ -107,8 +107,13 @@ Template Sync の対象外なので、**派生プロジェクトでは手で上�
    v7 は React Compiler 系のルール（`react-hooks/set-state-in-effect` 等）を足すので、派生のコードで新しく指摘が出うる
 8. 先にこの更新を済ませてから `/add-firebase` を使う。firebase 層のルート保護は `proxy.ts` に入るので、
    `middleware.ts` のままの派生に足すと、Next 15 では読まれない `proxy.ts` ができてルート保護が効かない
-9. staging へデプロイして確かめる。firebase-tools（15.32 以降の 15 系）の frameworks 統合が対応を謳う Next は
-   `12 - 16.0` で、16.5 では `You may encounter errors` の警告が出る（警告だけで止まらない）
+9. `firebase-tools` を 15.32.0 以上に上げる（`yarn upgrade firebase-tools@^15`。レンジが `^15` のままでも、
+   `yarn.lock` に古い版が固定されていれば `yarn install` だけでは上がらない）。proxy は Node.js runtime で動くので、
+   frameworks 統合は `.next/server/functions-config-manifest.json` の `/_middleware` を見て proxy の有無を判定する。
+   この判定を持たない版では proxy が無いものとして扱われ、**静的ページが Hosting から直接配信されて proxy の
+   Basic 認証を通らない**（15.32.0 には判定があることを確認済み。どの版から入ったかは未確認）
+10. staging へデプロイして確かめる。静的ページにも Basic 認証がかかることを見る。frameworks 統合が対応を謳う Next は
+    `12 - 16.0` で、16.5 では `You may encounter errors` の警告が出る（警告だけで止まらない）
 
 ## Node のバージョンは 3 か所を揃える
 
