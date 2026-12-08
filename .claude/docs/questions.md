@@ -85,7 +85,7 @@
 - 反映済み: `next` を `^16.5.0`、`@geckou/eslint-config` を 0.5.0（`eslint-config-next@16` の flat config へ移行）、
   `middleware.ts` → `proxy.ts`。派生向けの上げ方は `.claude/docs/dependencies.md`「Next.js 16 への更新」
 - 再考の目安: firebase-tools の frameworks 統合が Next 16.5 で問題を起こしたら
-  （firebase-tools 15.38 の対応表は `12 - 16.0` で、それより新しい版では警告が出る）
+  （firebase-tools 15 系（15.32 以降で確認）の対応表は `12 - 16.0` で、それより新しい版では警告が出る）
 
 ### Q-005 「管理下にあるリポジトリへの PR」は自律性の境界の 3 段目か
 

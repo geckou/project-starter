@@ -10,6 +10,10 @@ description: firebase 層（Auth + Firestore + Storage + ルール + エミュ�
 
 配線のうち機械的な部分はスクリプトが行い、**このスキルは判断が要る部分を案内する**。
 
+> ⚠️ ルート保護は `apps/web/src/proxy.ts`（Next.js 16）に入る。`apps/web/src/middleware.ts` が残っている
+> （Next 15 のままの）派生では、先に Next 16 へ上げる（→ `.claude/docs/dependencies.md`「Next.js 16 への更新」）。
+> 上げずに足すと、Next 15 は `proxy.ts` を読まないのでルート保護が効かない
+
 ## 1. 配線する（スクリプト）
 
 ```bash

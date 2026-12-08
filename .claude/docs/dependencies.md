@@ -102,7 +102,12 @@ Template Sync の対象外なので、**派生プロジェクトでは手で上�
 5. `yarn install` のあと `yarn build` を 1 回通す。`next build` が `apps/web/tsconfig.json` を書き換える
    （`jsx: "react-jsx"` と `.next/dev/types/**/*.ts` の追加）ので、その差分もコミットする
 6. `next/font` の暫定対応（`postinstall` で `loader.js` を書き換えるスクリプト等）を入れていたら外す
-7. staging へデプロイして確かめる。firebase-tools 15.38 の frameworks 統合が対応を謳う Next は
+7. ルートの `resolutions` に `"eslint-plugin-react-hooks": "^5"` があれば外す。テンプレートでは外した
+   （`eslint-config-next@16` は v7 を要求し、v5 に押さえると公開している設定と違うルールで lint することになる）。
+   v7 は React Compiler 系のルール（`react-hooks/set-state-in-effect` 等）を足すので、派生のコードで新しく指摘が出うる
+8. 先にこの更新を済ませてから `/add-firebase` を使う。firebase 層のルート保護は `proxy.ts` に入るので、
+   `middleware.ts` のままの派生に足すと、Next 15 では読まれない `proxy.ts` ができてルート保護が効かない
+9. staging へデプロイして確かめる。firebase-tools（15.32 以降の 15 系）の frameworks 統合が対応を謳う Next は
    `12 - 16.0` で、16.5 では `You may encounter errors` の警告が出る（警告だけで止まらない）
 
 ## Node のバージョンは 3 か所を揃える
@@ -137,8 +142,7 @@ Renovate preset は設定を配る仕組みであって、`package.json` にフ�
   "tar": ">=7.5.11",
   "@xmldom/xmldom": ">=0.8.12",
   "@tootallnate/once": ">=3.0.1",
-  "vite": "~7.3.2",
-  "eslint-plugin-react-hooks": "^5"
+  "vite": "~7.3.2"
 }
 ```
 
