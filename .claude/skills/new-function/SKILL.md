@@ -23,7 +23,11 @@ description: Firebase Cloud Function を追加する
      develop / staging では `develop-<名前>` / `staging-<名前>` として配られる
    - **全環境共通**（スケジュール・Firestore / Storage / Auth のトリガー）: `index.ts` から production の名前で
      export し、宣言の `shared` に名前を足す。production のデプロイでだけ配られる。
-     **トリガーを環境別にしない**（データは全環境で 1 つなので、3 環境ぶんが同じ書き込みで発火する）
+     **トリガーを環境別にしない**（Storage / Auth は全環境で 1 つなので、3 環境ぶんが同じ書き込みで発火する。
+     Firestore のトリガーは `database` を指定しなければ本番の `(default)` だけを見る）
+   - 関数から Firestore を使うときは `getFirestore()` ではなく `src/lib/firestore.ts` の `getDb()` を使う
+     （引数なしの `getFirestore()` は常に本番の `(default)` を返す。→ `.claude/docs/git-workflow.md`
+     「Firestore は環境ごとにデータベースを分ける」）
    - 片方にだけ書くと `apps/functions/tests/function-environments.test.ts` が落ちる
    - **`function-environments.json` が無い派生では、関数 1 つぶんだけ宣言を足さない。** 既存の関数が
      production で配られなくなる。先に移行を済ませる（→ `.claude/docs/git-workflow.md`「既存の派生プロジェクトの移行」）

@@ -4,7 +4,7 @@ set -u
 # scripts/lib/hosting-targets.mjs と scripts/lib/deploy-targets.mjs の回帰テスト。
 #
 # 前半は「どのターゲットに配るか」の判断を切り出した .mjs を直接検証する。
-# 後半（[10]〜[12]）は deploy.sh 本体を一時ツリーで回す（firebase はスタブ）。
+# 後半（[10]〜[13]）は deploy.sh 本体を一時ツリーで回す（firebase はスタブ）。
 # --only の扱いと --force の付け方は .mjs に出てこないため、本体を通さないと見えない。
 #
 # 前半のうち [1]〜[4] は hosting のターゲット選び、[5]〜[9] は環境ごとに
@@ -190,7 +190,7 @@ unset DEPLOY_HOSTING_TARGETS
 # 検証するもの:
 #  11. functions を環境の関数へ展開する（develop / staging はグループ、production は名前ごと）
 #  12. 宣言が無い・空・壊れているときの扱い
-#  13. firestore / storage は production だけが既定で配る
+#  13. firestore は環境のデータベースへ配り、storage は production だけが既定で配る
 #  14. この環境名の Hosting ターゲットが無ければ、production 以外は hosting も外れる
 #  15. --explicit（明示指定）でも functions は展開し、それ以外は素通しして警告する
 
@@ -346,34 +346,50 @@ else
 fi
 
 echo ""
-echo "[7] firestore / storage は production だけが既定で配る（#358）"
-expect_deploy_targets "develop の既定からルールを外す" "functions:develop,hosting" develop "$ALL_TARGETS"
-expect_deploy_targets "staging の既定からも外す" "functions:staging,hosting" staging "$ALL_TARGETS"
-expect_deploy_targets "production は全部配る" \
+echo "[7] firestore は環境のデータベースへ、storage は production だけが既定で配る（#358 / Q-007）"
+expect_deploy_targets "develop は firestore を develop のデータベースへ、storage は外す" \
+  "functions:develop,firestore:develop,hosting" develop "$ALL_TARGETS"
+expect_deploy_targets "staging は firestore を staging のデータベースへ、storage は外す" \
+  "functions:staging,firestore:staging,hosting" staging "$ALL_TARGETS"
+expect_deploy_targets "production は全部配る（firestore は (default)）" \
   "functions:api,functions:dailyCleanup,firestore,storage,hosting" production "$ALL_TARGETS"
+expect_deploy_targets "データベースを持たない環境名では firestore を配らない" "" preview firestore
 
 run_deploy_targets develop "$ALL_TARGETS"
-if printf '%s' "$RUN_ERR" | grep -q -- '--only firestore,storage'; then
-  pass "外した理由と明示指定の方法を出す"
+if printf '%s' "$RUN_ERR" | grep -q -- '--only storage'; then
+  pass "storage を外した理由と明示指定の方法を出す"
 else
-  fail "外したことを黙って行っている" "$RUN_ERR"
+  fail "storage を外したことを黙って行っている" "$RUN_ERR"
+fi
+
+if printf '%s' "$RUN_ERR" | grep -q 'firestore'; then
+  fail "firestore を配るのに外したと警告している" "$RUN_ERR"
+else
+  pass "firestore を環境のデータベースへ配るときは警告しない"
+fi
+
+run_deploy_targets preview firestore
+if printf '%s' "$RUN_ERR" | grep -q 'データベースを持つ環境'; then
+  pass "データベースを持たない環境では、firestore を外した理由を出す"
+else
+  fail "firestore を黙って外している" "$RUN_ERR"
 fi
 
 echo ""
 echo "[8] この環境の Hosting ターゲットが無い場合"
-expect_deploy_targets "サイトが 1 つなら hosting も外す（本番のサイトを上書きするため）" "functions:develop" \
-  develop "$ALL_TARGETS" "$HOSTING_SINGLE"
-expect_deploy_targets "名前付きでもサイトが 1 つなら外す" "functions:develop" \
+expect_deploy_targets "サイトが 1 つなら hosting も外す（本番のサイトを上書きするため）" \
+  "functions:develop,firestore:develop" develop "$ALL_TARGETS" "$HOSTING_SINGLE"
+expect_deploy_targets "名前付きでもサイトが 1 つなら外す" "functions:develop,firestore:develop" \
   develop "$ALL_TARGETS" "$HOSTING_NAMED_SINGLE"
-expect_deploy_targets "環境名のターゲットが無ければ外す（全ターゲットに配られるため）" "functions:develop" \
-  develop "$ALL_TARGETS" "$HOSTING_PARTIAL"
-expect_deploy_targets "同じ宣言でも、自分のターゲットがある環境は配る" "functions:staging,hosting" \
-  staging "$ALL_TARGETS" "$HOSTING_PARTIAL"
+expect_deploy_targets "環境名のターゲットが無ければ外す（全ターゲットに配られるため）" \
+  "functions:develop,firestore:develop" develop "$ALL_TARGETS" "$HOSTING_PARTIAL"
+expect_deploy_targets "同じ宣言でも、自分のターゲットがある環境は配る" \
+  "functions:staging,firestore:staging,hosting" staging "$ALL_TARGETS" "$HOSTING_PARTIAL"
 expect_deploy_targets "production は hosting を配る" "hosting" \
   production hosting "$HOSTING_SINGLE"
 expect_deploy_targets "hosting を持たない構成では hosting を外さない" "hosting" \
   develop hosting "null"
-expect_deploy_targets "全部外れたら空になる" "" develop "firestore,storage,hosting" "$HOSTING_SINGLE"
+expect_deploy_targets "全部外れたら空になる" "" develop "storage,hosting" "$HOSTING_SINGLE"
 
 # 配る先を人が明示しているなら、その判断を尊重する
 DEPLOY_HOSTING_TARGETS='web'
@@ -437,10 +453,37 @@ else
 fi
 
 run_deploy_targets develop "firestore,storage" --explicit
-if [ "$RUN_OUT" = "firestore,storage" ] && printf '%s' "$RUN_ERR" | grep -q '全環境'; then
-  pass "ルールの明示指定は素通しし、全環境に配ることを警告する"
+if [ "$RUN_OUT" = "firestore:develop,storage" ] && printf '%s' "$RUN_ERR" | grep -q '全環境'; then
+  pass "--only firestore は環境のデータベースへ展開し、storage は素通しして全環境に配ることを警告する"
 else
   fail "ルールの明示指定の扱いが違う" "out='$RUN_OUT' / $RUN_ERR"
+fi
+
+if printf '%s' "$RUN_ERR" | grep -q 'firestore'; then
+  fail "--only firestore を展開しただけで警告した" "$RUN_ERR"
+else
+  pass "--only firestore を展開しただけでは警告しない（本番のデータベースへ配らない）"
+fi
+
+run_deploy_targets staging "firestore:staging" --explicit
+if [ "$RUN_OUT" = "firestore:staging" ] && [ -z "$RUN_ERR" ]; then
+  pass "自分のデータベースの個別指定は素通しし、警告しない"
+else
+  fail "自分のデータベースの個別指定の扱いが違う" "out='$RUN_OUT' / $RUN_ERR"
+fi
+
+run_deploy_targets staging "firestore:rules" --explicit
+if [ "$RUN_OUT" = "firestore:rules" ] && printf '%s' "$RUN_ERR" | grep -q '(default)'; then
+  pass "firestore:rules は素通しし、(default)（本番）が対象だと警告する"
+else
+  fail "firestore:rules を黙って本番へ配る" "out='$RUN_OUT' / $RUN_ERR"
+fi
+
+run_deploy_targets develop "firestore:staging" --explicit
+if [ "$RUN_OUT" = "firestore:staging" ] && printf '%s' "$RUN_ERR" | grep -q 'データベース（develop）の外'; then
+  pass "他の環境のデータベースの個別指定は素通しし、警告する"
+else
+  fail "他の環境のデータベースの個別指定を黙って受けている" "out='$RUN_OUT' / $RUN_ERR"
 fi
 
 run_deploy_targets develop "hosting" --explicit "$HOSTING_SINGLE"
@@ -568,8 +611,8 @@ fi
 
 # functions を含まない対象では、FUNCTIONS_FORCE の値で挙動が変わらない。
 # 変わると「関数の設定がルールのデプロイまで動かす」ことになる
-if FUNCTIONS_FORCE_OVERRIDE=never run_deploy staging --only firestore &&
-  grep -q 'deploy --only firestore --force' "$FIREBASE_CALLS"; then
+if FUNCTIONS_FORCE_OVERRIDE=never run_deploy staging --only firestore:rules &&
+  grep -q 'deploy --only firestore:rules --force' "$FIREBASE_CALLS"; then
   pass "functions を含まない対象には FUNCTIONS_FORCE が効かない"
 else
   fail "functions 以外のデプロイまで --force が外れた" "$(cat "$FIREBASE_CALLS")"
@@ -584,7 +627,148 @@ else
 fi
 
 echo ""
-echo "[12] 中断したらそこで止まる"
+echo "[12] firestore は環境の名前付きデータベースへ配る（Q-007）"
+
+printf '{ "hosting": { "source": "apps/web" }, "functions": { "source": "apps/functions" }, "firestore": { "rules": "firestore.rules", "indexes": "firestore.indexes.json" } }\n' \
+  >"$DEPLOY_TREE/firebase.json"
+
+# 一時的な設定ファイルの中身を、消される前に控えるスタブ。
+# firestore:databases:get の結果は FIRESTORE_LOOKUP で切り替える（exists / missing / error）
+cat >"$DEPLOY_TREE/bin/firebase" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$FIREBASE_CALLS"
+
+case "$1" in
+  (firestore:databases:get)
+    case "${FIRESTORE_LOOKUP:-exists}" in
+      (missing) echo "Error: Request failed (404): NOT_FOUND: Database not found" >&2; exit 1 ;;
+      (error) echo "Error: HTTP Error: 403, The caller does not have permission" >&2; exit 1 ;;
+    esac
+    ;;
+  (deploy)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "--config" ]; then
+        cp "$2" "$FIREBASE_CALLS.config"
+        # 一時的な設定でのデプロイが失敗した場合（終了時の後片付けを見る）
+        if [ "${FIRESTORE_DEPLOY_FAIL:-}" = 1 ]; then exit 1; fi
+      fi
+      shift
+    done
+    ;;
+esac
+exit 0
+STUB
+chmod +x "$DEPLOY_TREE/bin/firebase"
+rm -f "$FIREBASE_CALLS.config"
+
+if run_deploy staging --only firestore &&
+  grep -q '^firestore:databases:get staging' "$FIREBASE_CALLS" &&
+  grep -q '^deploy --only firestore --config .firebase-firestore.staging.json --force' "$FIREBASE_CALLS"; then
+  pass "staging の firestore は staging のデータベースを向いた設定で配る"
+else
+  fail "staging の firestore の配り方が違う" "$(cat "$FIREBASE_CALLS") / $(tail -5 "$DEPLOY_TREE/deploy.log")"
+fi
+
+if [ -f "$FIREBASE_CALLS.config" ] &&
+  node -e '
+    const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).firestore
+    process.exit(c.database === "staging" && c.rules === "firestore.rules" && c.indexes === "firestore.indexes.json" ? 0 : 1)
+  ' "$FIREBASE_CALLS.config"; then
+  pass "一時的な設定は database だけを差し替え、ルールとインデックスの参照を保つ"
+else
+  fail "一時的な設定の中身が違う" "$(cat "$FIREBASE_CALLS.config" 2>/dev/null)"
+fi
+
+if [ -z "$(cd "$DEPLOY_TREE" && ls .firebase-firestore.*.json 2>/dev/null)" ]; then
+  pass "一時的な設定は終了時に消す"
+else
+  fail "一時的な設定が残っている" "$(cd "$DEPLOY_TREE" && ls -a)"
+fi
+
+# `--only` の並びのどこかに素の firestore（= (default)）があり、--config で差し替えていない呼び出し
+targets_default_database() {
+  grep -E '^deploy --only ([^ ]*,)?firestore(,| |$)' "$FIREBASE_CALLS" | grep -v -- '--config'
+}
+
+if run_deploy staging --only functions,firestore,hosting && [ -z "$(targets_default_database)" ]; then
+  pass "staging から (default)（本番）のデータベースへは配らない（他のターゲットと一緒でも）"
+else
+  fail "staging から (default)（本番）のデータベースへ配っている" "$(cat "$FIREBASE_CALLS")"
+fi
+
+if FIRESTORE_DEPLOY_FAIL=1 run_deploy staging --only firestore; then
+  fail "一時的な設定でのデプロイが失敗したのに正常終了した" "$(cat "$FIREBASE_CALLS")"
+elif [ -z "$(cd "$DEPLOY_TREE" && ls .firebase-firestore.*.json 2>/dev/null)" ]; then
+  pass "デプロイが失敗しても一時的な設定を消す（終了時の後片付け）"
+else
+  fail "デプロイの失敗後に一時的な設定が残っている" "$(cd "$DEPLOY_TREE" && ls -a)"
+fi
+
+if FIRESTORE_LOOKUP=missing run_deploy staging --only firestore,hosting &&
+  ! grep -q -- '--only firestore' "$FIREBASE_CALLS" &&
+  grep -q 'deploy --only hosting' "$FIREBASE_CALLS" &&
+  grep -q 'gcloud firestore databases create --database=staging' "$DEPLOY_TREE/deploy.log"; then
+  pass "データベースが無ければ作らずに飛ばし、作り方を案内して残りを配る"
+else
+  fail "データベースが無いときの扱いが違う" "$(cat "$FIREBASE_CALLS") / $(tail -8 "$DEPLOY_TREE/deploy.log")"
+fi
+
+if FIRESTORE_LOOKUP=error run_deploy staging --only firestore,hosting; then
+  fail "データベースを確認できないのに正常終了した" "$(cat "$FIREBASE_CALLS")"
+elif grep -q 'deploy --only hosting' "$FIREBASE_CALLS"; then
+  fail "データベースを確認できないまま後続を配った" "$(cat "$FIREBASE_CALLS")"
+else
+  pass "データベースを確認できない（権限など）ときは止める"
+fi
+
+printf '{ "hosting": { "source": "apps/web" }, "functions": { "source": "apps/functions" }, "firestore": [{ "database": "(default)", "rules": "firestore.rules" }, { "database": "staging", "rules": "firestore.rules" }] }\n' \
+  >"$DEPLOY_TREE/firebase.json"
+
+if run_deploy staging --only firestore &&
+  grep -q '^deploy --only firestore:staging --force' "$FIREBASE_CALLS" &&
+  ! grep -q -- '--config' "$FIREBASE_CALLS"; then
+  pass "firebase.json の firestore が配列なら、firestore:<ID> のまま配る"
+else
+  fail "配列の firestore の扱いが違う" "$(cat "$FIREBASE_CALLS")"
+fi
+
+# 配列のまま --only firestore を渡すと、firebase CLI は全データベースへ配る
+# （staging のルールを本番の版で上書きし、--force で staging だけのインデックスを消す）
+printf 'NEXT_PUBLIC_X=1\n' >"$DEPLOY_TREE/.env.production"
+
+if FORCE_DEPLOY=1 run_deploy production --only firestore &&
+  grep -q '^deploy --only firestore:(default) --force' "$FIREBASE_CALLS" &&
+  [ -z "$(targets_default_database)" ]; then
+  pass "配列の firestore では、production も (default) に絞って配る（全データベースへ配らない）"
+else
+  fail "配列の firestore で production が全データベースへ配る" "$(cat "$FIREBASE_CALLS") / $(tail -5 "$DEPLOY_TREE/deploy.log")"
+fi
+
+# .firebaserc のターゲット別名（target）で指した項目は firestore:<ID> に一致しない。
+# 黙って飛ばす / 失敗するのではなく、配る前に理由を示して止める
+printf '{ "hosting": { "source": "apps/web" }, "functions": { "source": "apps/functions" }, "firestore": [{ "target": "prod-rules", "rules": "firestore.rules" }, { "database": "staging", "rules": "firestore.rules" }] }\n' \
+  >"$DEPLOY_TREE/firebase.json"
+
+for env_and_target in 'staging firestore' 'production firestore'; do
+  set -- $env_and_target
+
+  if FORCE_DEPLOY=1 run_deploy "$1" --only "$2"; then
+    fail "$1: ターゲット別名の項目があっても配った" "$(cat "$FIREBASE_CALLS")"
+  elif grep -q 'database の無い項目があります: prod-rules' "$DEPLOY_TREE/deploy.log" &&
+    ! grep -q '^deploy' "$FIREBASE_CALLS"; then
+    pass "$1: 配列の firestore にターゲット別名の項目があれば、配る前に止める"
+  else
+    fail "$1: 止まったが理由が出ていないか、配ってから止まった" "$(cat "$FIREBASE_CALLS") / $(tail -5 "$DEPLOY_TREE/deploy.log")"
+  fi
+done
+
+rm -f "$DEPLOY_TREE/.env.production"
+
+printf '{ "hosting": { "source": "apps/web" }, "functions": { "source": "apps/functions" } }\n' \
+  >"$DEPLOY_TREE/firebase.json"
+
+echo ""
+echo "[13] 中断したらそこで止まる"
 
 # firebase の実行中に INT を受けたら、復元して**そこで終わる**こと。
 # 復元だけして継続すると、以降の EXIT トラップが無処理になったまま

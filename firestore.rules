@@ -35,11 +35,9 @@ service cloud.firestore {
     // match /billing_events/{eventId} — 明示的な許可なし
     // layer:billing:end
 
-    // 全環境が 1 つの Firebase プロジェクト（1 つの DB）に同居する。
-    // 環境ごとにコレクションを分けるなら、環境ごとに明示的に match を書く
-    // ワイルドカード /{prefix}users はセグメント内マッチ不可
-    // match /stg_users/{userId} { ... }
-    // match /dev_users/{userId} { ... }
+    // このルールは環境ごとのデータベース（develop / staging / 本番の (default)）に
+    // それぞれ配られる。データは環境で分かれているので、コレクション名で環境を分ける必要はない
+    // （→ .claude/docs/git-workflow.md「Firestore は環境ごとにデータベースを分ける」）
 
     // layer:billing:start
     // 例: 有料プラン限定のコレクション。

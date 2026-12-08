@@ -63,6 +63,27 @@ function createNotConfiguredProxy<T extends object>(): T {
 export const adminAuth = adminApp
   ? getAuth(adminApp)
   : createNotConfiguredProxy<ReturnType<typeof getAuth>>()
+// この環境のデータを置くデータベース（クライアントの firebase-firestore.ts と同じ値を読む）。
+// エミュレーターでは (default) を使う。ルールが (default) に対してしか読み込まれないため
+// （→ firebase-firestore.ts）。
+//
+// エミュレーターかどうかは FIRESTORE_EMULATOR_HOST だけで決める。Admin SDK の接続先を
+// 変えるのはこの変数で、クライアントのフラグ（NEXT_PUBLIC_USE_FIREBASE_EMULATOR）だけが
+// true のときは実環境に繋がる。そこで (default) を選ぶと、develop / staging の SSR が
+// 本番のデータを読み書きする
+const firestoreDatabaseId = process.env.FIRESTORE_EMULATOR_HOST
+  ? '(default)'
+  : process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID || '(default)'
+
+if (
+  process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATOR === 'true' &&
+  !process.env.FIRESTORE_EMULATOR_HOST
+) {
+  console.warn(
+    'NEXT_PUBLIC_USE_FIREBASE_EMULATOR=true ですが FIRESTORE_EMULATOR_HOST が未設定のため、サーバー側（firebase-admin）は実環境の Firestore に接続します'
+  )
+}
+
 export const adminDb = adminApp
-  ? getFirestore(adminApp)
+  ? getFirestore(adminApp, firestoreDatabaseId)
   : createNotConfiguredProxy<ReturnType<typeof getFirestore>>()

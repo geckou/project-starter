@@ -16,6 +16,7 @@ set -u
 #   [5] 許可リストのキーが Cloud Functions の予約語に当たらない
 #   [6] デプロイ中は apps/web/.env.* が退避され、終わると戻る
 #   [7] デプロイ前チェックの next build も、退避した状態で走る
+#   [8] Firestore のデータベース ID が環境と食い違っていたら止める（firebase 層のみ）
 #
 # 「ファイルが無いので grep が空振りして緑」を避けるため、内容を見る前に
 # 必ず存在を主張する。層を持たない構成では、その層のセクションごと飛ばす。
@@ -535,6 +536,82 @@ if cmp -s "$WORK/apps/web/package.json" "$WORK/web-package-before.json"; then
 else
   fail "事前チェックの失敗時に apps/web/package.json が変わった" \
     "$(diff "$WORK/web-package-before.json" "$WORK/apps/web/package.json")"
+fi
+
+# firebase 層を持たない構成（core）では検査そのものが無い。
+# 採用の判定は [2] と同じく use-env.sh の宣言で行う（層マーカーの文字列は書かない）
+if grep -q 'EXPECTED_FIRESTORE_DATABASE=' "$REPO/scripts/use-env.sh"; then
+  echo ""
+  echo "[8] Firestore のデータベース ID（環境ごとの名前付きデータベース）"
+
+  printf 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=staging\nFIRESTORE_DATABASE_ID=staging\n' >"$WORK/.env.staging"
+
+  if run_use_env staging && ! grep -q 'FIRESTORE_DATABASE_ID' "$WORK/use-env.log"; then
+    pass "環境名と同じ ID なら通り、警告しない"
+  else
+    fail "環境名と同じ ID で止まるか警告した" "$(cat "$WORK/use-env.log")"
+  fi
+
+  if [ "$HAS_FUNCTIONS_LAYER" = true ]; then
+    if grep -qx 'FIRESTORE_DATABASE_ID=staging' "$WORK/apps/functions/.env" 2>/dev/null; then
+      pass "apps/functions/.env に FIRESTORE_DATABASE_ID を配る（staging-api が staging のデータベースを使う）"
+    else
+      fail "apps/functions/.env に FIRESTORE_DATABASE_ID が無い" "$(cat "$WORK/apps/functions/.env" 2>&1)"
+    fi
+  fi
+
+  # dotenv は行末コメントを値に含めない。読む側と同じ値で比べないと、正しい設定で止まる
+  printf 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=staging # 環境用\nFIRESTORE_DATABASE_ID="staging" # 環境用\n' >"$WORK/.env.staging"
+
+  if run_use_env staging; then
+    pass "行末コメント・引用符付きでも環境名と同じ ID として通す"
+  else
+    fail "行末コメント付きの正しい ID で止まった" "$(cat "$WORK/use-env.log")"
+  fi
+
+  printf 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=develop\nFIRESTORE_DATABASE_ID=develop\n' >"$WORK/.env.staging"
+
+  if run_use_env staging; then
+    fail "別の環境の ID でも通った（staging のアプリが develop のデータを使う）" "$(cat "$WORK/use-env.log")"
+  elif grep -q 'FIRESTORE_DATABASE_ID=develop' "$WORK/use-env.log"; then
+    pass "別の環境の ID なら止め、食い違ったキーを示す"
+  else
+    fail "止まったが理由が出ていない" "$(cat "$WORK/use-env.log")"
+  fi
+
+  printf 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=staging\n' >"$WORK/.env.staging"
+
+  if run_use_env staging; then
+    fail "片方のキーだけでも通った（staging-api が本番のデータベースを使う）" "$(cat "$WORK/use-env.log")"
+  elif grep -q 'FIRESTORE_DATABASE_ID（未設定）' "$WORK/use-env.log"; then
+    pass "Web と Functions / Mobile のキーが片方だけなら止める"
+  else
+    fail "片方だけで止まったが理由が出ていない" "$(cat "$WORK/use-env.log")"
+  fi
+
+  printf 'NEXT_PUBLIC_FIRESTORE_DATABASE_ID=staging\nFIRESTORE_DATABASE_ID=staging\n' >"$WORK/.env.production"
+
+  if run_use_env production; then
+    fail "production で名前付きデータベースを指しても通った" "$(cat "$WORK/use-env.log")"
+  else
+    pass "production は (default) 以外を指したら止める"
+  fi
+
+  printf 'ALLOWED_ORIGINS=https://staging.example.com\n' >"$WORK/.env.staging"
+
+  if run_use_env staging && grep -q '(default)（本番）のデータを読み書きします' "$WORK/use-env.log"; then
+    pass "staging で未設定なら通すが、本番のデータベースを使うことを警告する"
+  else
+    fail "staging で未設定のときの扱いが違う" "$(cat "$WORK/use-env.log")"
+  fi
+
+  printf 'ALLOWED_ORIGINS=https://example.com\n' >"$WORK/.env.production"
+
+  if run_use_env production && ! grep -q 'FIRESTORE_DATABASE_ID' "$WORK/use-env.log"; then
+    pass "production で未設定なら (default) として警告しない"
+  else
+    fail "production で未設定のときに止まるか警告した" "$(cat "$WORK/use-env.log")"
+  fi
 fi
 
 summarize

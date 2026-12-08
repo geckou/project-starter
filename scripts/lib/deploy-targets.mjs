@@ -14,7 +14,12 @@
 //              production では `<名前>` のまま配る。全環境共通の関数は production だけが配る。
 //              `firebase deploy --only functions:<名前>` で指定しなかった関数は前の版のまま
 //              残るので、本番の関数は production へのデプロイまで変わらない（#408）
-//   firestore / storage  環境で分けられない。production だけが既定で配る
+//   firestore  環境ごとに名前付きデータベースを持つ（Q-007）。develop / staging は
+//              `firestore:<環境名>`（データベース ID = 環境名）、production は `firestore`
+//              （(default) データベース）として配る。`firestore:<ID>` は deploy.sh が
+//              そのデータベースを向いた一時的な設定ファイルで配る（firebase.json の firestore は
+//              (default) を指す 1 つのまま。配列にするとエミュレーターがルールを読まなくなる）
+//   storage    環境で分けられない。production だけが既定で配る
 //   hosting   環境ごとにサイトを分ける。この環境名のターゲットが firebase.json に無ければ、
 //             production 以外では配らない（配る先が本番のサイトになるため。#323）
 //
@@ -41,7 +46,32 @@ export const FUNCTION_MANIFEST_PATH =
   'apps/functions/function-environments.json'
 
 // Firebase プロジェクト単位でしか存在せず、環境ごとに分けようがないターゲット
-export const PROJECT_SCOPED_TARGETS = ['firestore', 'storage']
+export const PROJECT_SCOPED_TARGETS = ['storage']
+
+// `firestore:<ここ>` のうち、データベースではなく「ルールだけ / インデックスだけ」を
+// 意味するもの。firebase CLI はこれを、firebase.json の firestore が 1 つなら (default) への、
+// 配列なら全データベースへの指定として扱う
+export const FIRESTORE_PARTS = ['rules', 'indexes']
+
+// 環境のデータを置く Firestore データベースの ID。
+// production は (default)、develop / staging は環境名と同じ ID の名前付きデータベース。
+// クライアント・Functions が読む FIRESTORE_DATABASE_ID / NEXT_PUBLIC_FIRESTORE_DATABASE_ID
+// （.env.<環境名>）はこれと一致させる（scripts/use-env.sh が検査する）
+export function firestoreDatabaseFor(env) {
+  if (env === PRODUCTION_ENVIRONMENT) return '(default)'
+
+  return GROUPED_ENVIRONMENTS.includes(env) ? env : undefined
+}
+
+// firestore を、この環境で配る形へ展開する。
+// グループを持たない環境名（preview 等）はデータベースを持たないので配らない
+export function firestoreTargets(env) {
+  if (env === PRODUCTION_ENVIRONMENT) return ['firestore']
+
+  const database = firestoreDatabaseFor(env)
+
+  return database === undefined ? [] : [`firestore:${database}`]
+}
 
 function kindOf(target) {
   return target.split(':')[0]
@@ -168,6 +198,12 @@ export function selectDefaultTargets(
       functionsReason = expanded.reason
 
       if (expanded.targets.length === 0) dropped.push(target)
+    } else if (target === 'firestore') {
+      const expanded = firestoreTargets(env)
+
+      targets.push(...expanded)
+
+      if (expanded.length === 0) dropped.push(target)
     } else if (PROJECT_SCOPED_TARGETS.includes(kind) && !production) {
       dropped.push(target)
     } else if (
@@ -216,6 +252,12 @@ export function defaultTargetWarnings(env, dropped, functionsReason) {
     lines.push(...functionsReasonLines(env, functionsReason))
   }
 
+  if (dropped.includes('firestore')) {
+    lines.push(
+      `${env} は Firestore のデータベースを持つ環境（${[PRODUCTION_ENVIRONMENT, ...GROUPED_ENVIRONMENTS].join(' / ')}）ではないため、firestore を配りません。`
+    )
+  }
+
   if (scoped.length > 0) {
     lines.push(
       `${scoped.join(' / ')} は環境で分けられない（全環境で 1 つ）ため、${env} の既定のデプロイ対象から外しました。`,
@@ -240,9 +282,11 @@ export function defaultTargetWarnings(env, dropped, functionsReason) {
 
 // 明示指定（--only）を解決する。
 //
-// `functions` だけは**素通しせず、既定と同じく環境のぶんへ展開する。** staging から
-// `firebase deploy --only functions` を実行すると、本番の関数まで staging の env で
-// 上書きされる。`functions:<名前>` の個別指定は、選んだのが人なので止めない
+// `functions` と `firestore` は**素通しせず、既定と同じく環境のぶんへ展開する。**
+// staging から `firebase deploy --only functions` を実行すると、本番の関数まで staging の
+// env で上書きされる。`--only firestore` も素通しすると本番の (default) データベースへ
+// staging のルールが配られる。`functions:<名前>` / `firestore:<ID>` の個別指定は、
+// 選んだのが人なので止めない
 export function resolveExplicitTargets(targets, env, { manifest } = {}) {
   const resolved = []
   let functionsReason
@@ -253,6 +297,8 @@ export function resolveExplicitTargets(targets, env, { manifest } = {}) {
 
       resolved.push(...expanded.targets)
       functionsReason = expanded.reason
+    } else if (target === 'firestore') {
+      resolved.push(...firestoreTargets(env))
     } else {
       resolved.push(target)
     }
@@ -274,6 +320,15 @@ export function explicitTargetWarnings(
     lines.push(...functionsReasonLines(env, functionsReason))
   }
 
+  if (
+    requested.includes('firestore') &&
+    !resolved.some((target) => kindOf(target) === 'firestore')
+  ) {
+    lines.push(
+      `${env} は Firestore のデータベースを持つ環境ではないため、--only の firestore を配りません。`
+    )
+  }
+
   if (env === PRODUCTION_ENVIRONMENT) return lines
 
   const scoped = resolved.filter((target) =>
@@ -283,6 +338,23 @@ export function explicitTargetWarnings(
   if (scoped.length > 0) {
     lines.push(
       `--only に含まれる ${scoped.join(' / ')} は環境で分かれません。全環境（本番を含む）に同じものが配られます。`
+    )
+  }
+
+  // 自分のデータベース以外への firestore:<…> は、他の環境（多くは本番）のルールを上書きする。
+  // firestore:rules / firestore:indexes は firebase CLI が (default)（= 本番）へ配る
+  // （firebase.json の firestore が配列なら全データベースへ）
+  const ownDatabase = firestoreDatabaseFor(env)
+  const foreignFirestore = resolved.filter((target) => {
+    if (kindOf(target) !== 'firestore') return false
+
+    return target.slice('firestore:'.length) !== ownDatabase
+  })
+
+  if (foreignFirestore.length > 0) {
+    lines.push(
+      `--only に含まれる ${foreignFirestore.join(' / ')} は ${env} のデータベース（${ownDatabase ?? 'なし'}）の外へ配ります。`,
+      `  ${FIRESTORE_PARTS.map((part) => `firestore:${part}`).join(' / ')} は (default)（本番）のデータベースが対象です（firebase.json の firestore が配列なら全データベース）。`
     )
   }
 

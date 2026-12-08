@@ -64,6 +64,89 @@ storage_configured() {
   node -e "process.exit(require('./firebase.json').storage ? 0 : 1)" 2>/dev/null
 }
 
+# 名前付きデータベース（firestore:<ID>）へ Firestore のルールとインデックスを配る（Q-007）。
+#
+# firebase.json の firestore は (default) を指す 1 つのまま持つ。配列にしてデータベースを
+# 並べると、エミュレーターが「複数のデータベースは未対応」としてルールを読まず、ローカルで
+# 全ての読み書きが通るようになるため。代わりに、database だけを差し替えた一時的な設定ファイルを
+# リポジトリのルートに作り、`--config` で渡す（相対パスと .firebaserc の解決をそのまま保つため）。
+# firebase.json の firestore が配列（データベースを自分で並べた派生）なら、そのまま
+# `firebase deploy --only firestore:<ID>` で配る。
+#
+# **データベースが無ければ作らずに飛ばす。** firebase CLI は無いデータベースを
+# location 未指定なら nam5（米国）に黙って作る。リージョンは後から変えられないので、
+# 作るのは人に任せる（→ .claude/docs/git-workflow.md「Firestore は環境ごとにデータベースを分ける」）
+FIRESTORE_CONFIG_FILES=()
+
+# firebase.json の firestore が配列で、データベースを .firebaserc のターゲット別名（target）で
+# 指している項目があれば止める。このスクリプトは firestore:<データベース ID> で配り分けるので、
+# 別名のままだと存在確認が NOT_FOUND で飛ばされ、production の firestore:(default) も一致しない。
+# 別名を実際の ID へ解決する代わりに、配列では database を直接書いてもらう
+require_firestore_array_databases() {
+  local missing
+  missing=$(node -e "
+    const { firestore } = require('./firebase.json');
+    if (!Array.isArray(firestore)) process.exit(0);
+    const entries = firestore.filter((entry) => !entry.database);
+    console.log(entries.map((entry) => entry.target || '(名前なし)').join(', '));
+  " 2>/dev/null) || return 0
+
+  if [ -n "$missing" ]; then
+    echo "[error] firebase.json の firestore に database の無い項目があります: ${missing}"
+    echo "  → 環境ごとのデータベースへ配り分けるため、各項目に database（develop / staging / (default)）を"
+    echo "     直接書いてください（.firebaserc のターゲット別名は解決しません）"
+    exit 1
+  fi
+}
+
+deploy_firestore_database() {
+  local database=$1
+  local lookup
+
+  if ! node -e "process.exit(require('./firebase.json').firestore ? 0 : 1)" 2>/dev/null; then
+    echo "[skip] firebase.json に firestore の宣言がないため firestore:${database} を省略します"
+    return 0
+  fi
+
+  if ! lookup=$(firebase firestore:databases:get "$database" 2>&1); then
+    # 「無い」と判断するのは API の NOT_FOUND / HTTP 404 だけ。出力にはプロジェクト ID を含む URL も
+    # 出るので、404 という数字だけで判断すると権限エラー（403）を「無い」と取り違えうる
+    if printf '%s' "$lookup" | grep -qE 'NOT_FOUND|HTTP Error: 404|\(404\)'; then
+      echo "[skip] Firestore のデータベース ${database} が無いため、ルールとインデックスを配りません"
+      echo "  → 作成してから配り直してください（リージョンは (default) と揃える）:"
+      echo "     gcloud firestore databases create --database=${database} --location=<リージョン>"
+      echo "     （.claude/docs/git-workflow.md「Firestore は環境ごとにデータベースを分ける」）"
+      return 0
+    fi
+
+    echo "[error] Firestore のデータベース ${database} を確認できませんでした"
+    printf '%s\n' "$lookup" | sed 's/^/  /'
+    return 1
+  fi
+
+  if node -e "process.exit(Array.isArray(require('./firebase.json').firestore) ? 0 : 1)" 2>/dev/null; then
+    echo "[deploy] firestore:${database}..."
+    firebase deploy --only "firestore:${database}" --force
+    return
+  fi
+
+  local config=".firebase-firestore.${database}.json"
+  FIRESTORE_CONFIG_FILES+=("$config")
+
+  DATABASE="$database" CONFIG="$config" node -e "
+    const fs = require('fs');
+    const { firestore } = JSON.parse(fs.readFileSync('firebase.json', 'utf8'));
+    fs.writeFileSync(
+      process.env.CONFIG,
+      JSON.stringify({ firestore: { ...firestore, database: process.env.DATABASE } }, null, 2) + '\\n'
+    );
+  "
+
+  echo "[deploy] firestore（データベース: ${database}）..."
+  firebase deploy --only firestore --config "$config" --force
+  rm -f "$config"
+}
+
 # デプロイ対象（カンマ区切り）に functions が含まれるか。
 # functions:api のような個別指定も含む
 includes_functions() {
@@ -116,11 +199,13 @@ DEFAULT_TARGETS="functions,${DEFAULT_TARGETS}"
 #   - functions は apps/functions/function-environments.json の宣言から
 #     この環境の関数（functions:<環境名> / production は functions:<名前>…）へ展開する。
 #     --only functions の明示指定も同じく展開する（staging から本番の関数を上書きしないため。#408）
-#   - firestore / storage は環境で分けられないので production だけが既定で配る
+#   - firestore は環境ごとの名前付きデータベースへ配る（develop / staging は firestore:<環境名>、
+#     production は (default)。deploy_firestore_database を参照。Q-007）
+#   - storage は環境で分けられないので production だけが既定で配る
 #   - hosting はこの環境名のターゲットが firebase.json に無ければ production 以外では配らない
 # 判定は scripts/lib/deploy-targets.mjs にあり、scripts/test-deploy-targets.sh が回帰テストする。
 #
-# --only の functions:<名前> / firestore / storage は止めない（他の環境にも配ることを警告するだけ）
+# --only の functions:<名前> / firestore:<ID> / storage は止めない（他の環境にも配ることを警告するだけ）
 if [ -n "$DEPLOY_ONLY" ]; then
   TARGETS=$(node scripts/lib/deploy-targets.mjs "$ENV" "$DEPLOY_ONLY" --explicit)
 
@@ -139,7 +224,7 @@ else
     echo "[error] この環境から既定で配れるものがありません（上の警告を参照）"
     echo "  → hosting を配るには、この環境名の Hosting ターゲットを用意してください"
     echo "     （.claude/docs/git-workflow.md「Hosting のターゲットは環境名に合わせる」）"
-    echo "  → firestore / storage だけを配るなら --only で明示してください"
+    echo "  → storage だけを配るなら --only で明示してください"
     exit 1
   fi
 fi
@@ -285,6 +370,11 @@ cleanup_deploy_state() {
   done
   rmdir "${DEPLOY_STASH_DIR}" 2>/dev/null || true
 
+  local firestore_config
+  for firestore_config in ${FIRESTORE_CONFIG_FILES[@]+"${FIRESTORE_CONFIG_FILES[@]}"}; do
+    rm -f "${firestore_config}"
+  done
+
   # workspace 依存の一時削除はデプロイ前チェックのあとに始まる。それより前に
   # 終わった（チェックの失敗・中断）ときは、戻すバックアップがまだ無い
   if [ -n "${BACKUP_DIR:-}" ]; then
@@ -427,6 +517,7 @@ DEPLOY_HOSTING=false
 DEPLOY_STORAGE=false
 SKIPPED_TARGET=false
 HOSTING_TARGETS=()
+FIRESTORE_DATABASES=()
 OTHER_TARGETS=""
 
 IFS=',' read -ra REQUESTED_TARGETS <<< "$TARGETS"
@@ -449,6 +540,28 @@ for target in "${REQUESTED_TARGETS[@]}"; do
       # ここでも 1 ターゲットずつに分けて実行する
       HOSTING_TARGETS+=("$target")
       ;;
+    firestore)
+      require_firestore_array_databases
+      # production（(default)）。firebase.json の firestore が配列だと、firebase CLI は
+      # `--only firestore` を「全データベース」と解釈し、本番のルールとインデックスで
+      # develop / staging のデータベースまで上書きする（--force なので無いインデックスは消える）。
+      # 配列のときは (default) に絞る
+      if node -e "process.exit(Array.isArray(require('./firebase.json').firestore) ? 0 : 1)" 2>/dev/null; then
+        OTHER_TARGETS="${OTHER_TARGETS:+${OTHER_TARGETS},}firestore:(default)"
+      else
+        OTHER_TARGETS="${OTHER_TARGETS:+${OTHER_TARGETS},}firestore"
+      fi
+      ;;
+    firestore:rules | firestore:indexes)
+      # ルールだけ / インデックスだけ。firebase CLI へそのまま渡す。firebase.json の firestore が
+      # 1 つなら (default) だけ、配列なら全データベースが対象になる
+      OTHER_TARGETS="${OTHER_TARGETS:+${OTHER_TARGETS},}${target}"
+      ;;
+    firestore:*)
+      # 名前付きデータベース（develop / staging）。deploy_firestore_database が配る
+      require_firestore_array_databases
+      FIRESTORE_DATABASES+=("${target#firestore:}")
+      ;;
     storage)
       # Cloud Storage 未有効化時に失敗しうるため、他とまとめず個別に扱う。
       # --only で明示指定された場合もここで firebase.json を確認する
@@ -470,6 +583,7 @@ done
 if [ -z "$OTHER_TARGETS" ] &&
   [ "$DEPLOY_HOSTING" = false ] &&
   [ "$DEPLOY_STORAGE" = false ] &&
+  [ ${#FIRESTORE_DATABASES[@]} -eq 0 ] &&
   [ ${#HOSTING_TARGETS[@]} -eq 0 ]; then
   # 指定自体はあったが、この構成では対象外だったケース（storage 未宣言など）。
   # 指定ミスとは区別して正常終了する
@@ -511,6 +625,11 @@ if [ -n "$OTHER_TARGETS" ]; then
   # shellcheck disable=SC2086
   firebase deploy --only "$OTHER_TARGETS" $FORCE_FLAG
 fi
+
+# Firestore のルールも hosting より先に当てる（Storage と同じ理由）
+for firestore_database in ${FIRESTORE_DATABASES[@]+"${FIRESTORE_DATABASES[@]}"}; do
+  deploy_firestore_database "$firestore_database"
+done
 
 # Storage ルールは hosting より先に当てる。
 # ルールに依存するアプリを先に公開してしまわないためと、

@@ -43,6 +43,8 @@ next-env.d.ts
 # firebase
 .firebase/
 firebase-debug.log
+# scripts/deploy.sh が名前付きデータベースへ配るときに作る一時的な設定（終了時に消す）
+.firebase-firestore.*.json
 firestore-debug.log
 firebase-emulator-data/
 **/service-account*.json
