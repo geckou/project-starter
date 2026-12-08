@@ -427,8 +427,9 @@ Firestore は環境ごとに**名前付きデータベース**を持つ（Q-007�
 
 宣言は 2 か所にあり、一致していることを `apps/functions/tests/function-environments.test.ts` が検査する。
 
-- `apps/functions/src/index.ts` — 環境別の関数を `perEnvironment` に入れ、production の名前で export し、
-  同じものを `develop` / `staging` のグループとしても export する。全環境共通の関数は production の名前でだけ export する
+- `apps/functions/src/index.ts` — 環境別の関数は production の名前で export し、`develop` / `staging` の
+  グループには環境ごとに作った別のインスタンス（`createApi(<環境名>)`）を入れる。全環境共通の関数は
+  production の名前でだけ export する
 - `apps/functions/function-environments.json` — 名前の一覧。`deploy.sh` / `deploy.yml` はこれだけを読んで
   `firebase deploy --only functions:<…>` を組み立てる（ビルドせずに決められるようにするため）
 
@@ -439,11 +440,10 @@ Firestore は環境ごとに**名前付きデータベース**を持つ（Q-007�
 
 ```ts
 // apps/functions/src/index.ts
-const perEnvironment = { api }
-export { api }                         // production
-export { dailyCleanup } from './scheduled' // 全環境共通
-export const develop = perEnvironment  // develop-api
-export const staging = perEnvironment  // staging-api
+export { api }                                  // production
+export { dailyCleanup } from './scheduled'      // 全環境共通
+export const develop = { api: createApi('develop') } // develop-api
+export const staging = { api: createApi('staging') } // staging-api
 ```
 
 関数を足したら両方に書く。index.ts にだけ足した関数はどの環境のデプロイにも載らず、
@@ -459,8 +459,10 @@ export const staging = perEnvironment  // staging-api
   `EXPO_PUBLIC_API_BASE_URL` は `…/staging-api` を指す（`.env.example` 参照）
 - **production の名前は変えない。** 既存の関数を環境別にするときも、production では今の名前のまま
   配られるので、配信済みのクライアントが持つ URL は壊れない
-- **Secret Manager のシークレットは環境で分かれない。** `defineSecret` で宣言したものは
-  `staging-api` にも本番と同じ値がマウントされる（課金キーの扱いは検討中。→ `.claude/docs/questions.md`）
+- **Secret Manager のシークレットは名前で環境を分ける。** 同じ名前の `defineSecret` は全環境の関数に
+  同じ値がマウントされるため、環境別の関数は環境ごとに別名のシークレットを宣言する（課金は
+  `STRIPE_SECRET_KEY_STAGING` など）。`index.ts` のグループは
+  `createApi(<環境名>)` で環境ごとに別のインスタンスを作り、production の `api` を使い回さない
 - **`--force` の削除は `--only` の範囲に閉じる。** `functions:staging` で配れば、消えるのは staging の
   グループから外した関数だけ（firebase-tools の `deploy/functions/delete.js` がフィルタで絞る）。
   裏返すと、**production から外した関数は自動では消えない**。`index.ts` と宣言から消したうえで

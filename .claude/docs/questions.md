@@ -30,30 +30,6 @@
 - 進めた範囲: 保留の手前までに済ませたこと（あれば）
 -->
 
-<!-- layer:billing:start -->
-
-### Q-008 課金のシークレットを環境ごとに分けるか
-
-- 発生: 2026-11-25 / #408 の対応中
-- 種別: セキュリティ / 外部サービス連携
-- 状況: `staging-api` は `api` と同じコード・同じ `defineSecret`（`STRIPE_SECRET_KEY` など）を使うため、
-  Secret Manager の**本番の値**がマウントされる。staging の QA で Checkout を通すと本番キーで課金が走りうる。
-  #408 以前も staging のクライアントは本番の `api` を叩いていたので悪化ではないが、staging で関数を
-  検証できるようになった以上、キーも分けないと検証にならない。
-  あわせて Stripe / RevenueCat の Webhook も本番の `api` にしか登録されておらず、staging-api で
-  始めた決済のイベントは本番の `api` に届く（`billing.md` に注記済み）。A を選ぶなら Webhook の登録先も環境ごとに持つ
-- 選択肢:
-  - A) 環境ごとに別名のシークレットを持つ（`STRIPE_SECRET_KEY_STAGING` など）（推奨）— `api.ts` を
-    環境ごとに関数を作るファクトリにし、環境に応じたシークレットを宣言する。`index.ts` のグループは
-    同じオブジェクトの使い回しではなくなる
-  - B) シークレット名は共通のまま、staging では `.env.staging` に置いたテストキーを優先して読む — 別名の env を
-    読む分岐が要る。テストキーが関数の環境変数（閲覧者ロールから読める）に載る
-  - C) 現状維持（staging でも本番キー。staging では課金を試さない運用で避ける）
-- ブロック: staging での課金フローの検証
-- 進めた範囲: なし（課金・外部サービス連携のため保留）
-
-<!-- layer:billing:end -->
-
 ---
 
 ## 回答済み
@@ -173,6 +149,28 @@
 
 <!-- layer:billing:start -->
 
+### Q-008 課金のシークレットを環境ごとに分けるか
+
+- 回答: 2026-12-08 / **A（環境ごとに別名のシークレットを持つ）を採用**
+- 判断の理由:
+  - 全環境が 1 つのプロジェクトに同居するため、同じ名前のシークレットは `staging-api` にも本番の値が
+    マウントされる。名前を分けないと staging の QA が本番キーで課金しうる
+  - B はテストキーが関数の環境変数（閲覧者ロールから読める）に載る。秘密を `.env` に置かない方針（Q-001 の前提）と衝突する
+- 反映済み:
+  - `apps/functions/src/lib/billing.ts` — `billingSecretName` / `billingSecrets(env)` / `getBilling(env)`。
+    develop / staging は `<名前>_DEVELOP` / `<名前>_STAGING` を読む
+  - `apps/functions/src/api.ts` — `createApp(env)` / `createApi(env)`。`index.ts` のグループは環境ごとに別のインスタンス
+  - `.claude/docs/billing.md` 1-2（環境ごとの秘密の表・Webhook の登録先）、`git-workflow.md`、`.env.example`
+- 代償: firebase-tools はコード全体で宣言した秘密を `--only` に関係なく解決するため（`resolveParams`）、
+  どの環境のデプロイにも 9 つ全部が要る。使わない環境の分はダミーで作る（`billing.md` 1-2）。
+  既存の派生は取り込み後、次のデプロイの前に 6 つを作らないと本番のデプロイも落ちる
+- 未検証: 実プロジェクトへのデプロイ
+- 再考の目安: 環境が増えて秘密の数（環境数 × 3）の管理が負担になったら、環境ごとにプロジェクトを分ける
+
+<!-- layer:billing:end -->
+
+<!-- layer:billing:start -->
+
 ### Q-001 使わないプロバイダのシークレットもダミーで作らせるか、宣言側を可変にするか
 
 - 回答: 2026-09-06 / **A（このまま。使わない側はダミー値で作る）を採用**
@@ -187,7 +185,7 @@
 - 反映済み:
   - `.claude/docs/billing.md` 1-2 節に手順（`printf '' | firebase functions:secrets:set X --data-file -`）
   - 同ファイルの完了チェックリストに「使わないプロバイダの分もダミー値で作った」
-  - `apps/functions/src/lib/billing.ts` の `BILLING_SECRETS` にも同じ注意
+  - `apps/functions/src/lib/billing.ts` の `billingSecrets`（当時は `BILLING_SECRETS`）にも同じ注意
 - 再考の目安: 「片方だけ使う」構成が実際に増えて、ダミー作成の漏れが繰り返し起きるようなら B を入れる
 
 <!-- layer:billing:end -->

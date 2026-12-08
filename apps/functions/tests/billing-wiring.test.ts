@@ -142,4 +142,44 @@ describe('billing の配線', () => {
       'REVENUECAT_WEBHOOK_AUTH',
     ])
   })
+
+  // Q-008: 全環境が 1 つのプロジェクトに同居するため、シークレットは名前で環境を分ける
+  it('develop / staging のシークレットは環境名の接尾辞が付く', async () => {
+    const { billingSecretName, billingSecrets } =
+      await import('../src/lib/billing')
+
+    expect(billingSecretName('STRIPE_SECRET_KEY', 'production')).toBe(
+      'STRIPE_SECRET_KEY'
+    )
+    expect(billingSecretName('STRIPE_SECRET_KEY', 'develop')).toBe(
+      'STRIPE_SECRET_KEY_DEVELOP'
+    )
+    expect(billingSecrets('staging').map((secret) => secret.name)).toEqual([
+      'STRIPE_SECRET_KEY_STAGING',
+      'STRIPE_WEBHOOK_SECRET_STAGING',
+      'REVENUECAT_WEBHOOK_AUTH_STAGING',
+    ])
+  })
+
+  it('staging の Billing は staging のシークレットを読む', async () => {
+    const { getBilling } = await import('../src/lib/billing')
+
+    vi.stubEnv('STRIPE_SECRET_KEY', 'sk_live_production')
+    vi.stubEnv('STRIPE_WEBHOOK_SECRET', 'whsec_production')
+    vi.stubEnv('STRIPE_SECRET_KEY_STAGING', 'sk_test_staging')
+    vi.stubEnv('STRIPE_WEBHOOK_SECRET_STAGING', 'whsec_staging')
+
+    try {
+      await getBilling('staging')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    const stripe = passed.config?.stripe as Record<string, unknown> | undefined
+
+    expect(stripe?.webhookSecret).toBe('whsec_staging')
+    expect((stripe?.client as { secretKey?: string })?.secretKey).toBe(
+      'sk_test_staging'
+    )
+  })
 })

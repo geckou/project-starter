@@ -1,7 +1,8 @@
 import { createBilling, type Billing } from '@geckou/billing'
 import { getAuth } from 'firebase-admin/auth'
-import { defineSecret } from 'firebase-functions/params'
+import { defineSecret, type SecretParam } from 'firebase-functions/params'
 
+import type { FunctionEnvironment } from './environment'
 import {
   onSubscriptionDowngraded,
   onSubscriptionUpgraded,
@@ -16,6 +17,31 @@ import { getDb } from './firestore'
  * 権利変化フック（entitlement-hooks.ts）はこのプロジェクトで編集する。
  */
 
+/** シークレットの基本の名前。production はこの名前のまま、他の環境は `_<環境名>` を付ける */
+const SECRET_NAMES = [
+  'STRIPE_SECRET_KEY',
+  'STRIPE_WEBHOOK_SECRET',
+  'REVENUECAT_WEBHOOK_AUTH',
+] as const
+
+type SecretName = (typeof SECRET_NAMES)[number]
+
+/**
+ * 環境ごとのシークレット名。production は `STRIPE_SECRET_KEY`、staging は
+ * `STRIPE_SECRET_KEY_STAGING`、develop は `STRIPE_SECRET_KEY_DEVELOP`。
+ *
+ * 全環境の関数が 1 つの Firebase プロジェクト（1 つの Secret Manager）に同居するため、
+ * 名前を分けないと `staging-api` にも本番のキーがマウントされ、staging の QA で
+ * 本番の決済が走る（Q-008）。production の名前を変えないのは、既存の本番の
+ * シークレットをそのまま使い続けるため
+ */
+export function billingSecretName(
+  name: SecretName,
+  env: FunctionEnvironment
+): string {
+  return env === 'production' ? name : `${name}_${env.toUpperCase()}`
+}
+
 /**
  * 秘密は Secret Manager から取る。
  *
@@ -23,29 +49,51 @@ import { getDb } from './firestore'
  * `gcloud functions describe` から閲覧者ロールでも読める。決済キーと Webhook の
  * 署名シークレットは、それが漏れた時点で任意の課金操作と偽イベントの注入を許す。
  *
- * 値は `firebase functions:secrets:set <名前>` で登録し、ここで宣言したものを
+ * 値は `firebase functions:secrets:set <名前>` で登録し、billingSecrets(env) を
  * api.ts の `onRequest({ secrets })` に渡すことで、その関数だけにマウントされる
  * （→ `.claude/docs/billing.md`）。エミュレーターでは `apps/functions/.secret.local`
  * を読む。
+ *
+ * 環境ごとに 1 回だけ宣言する（defineSecret は同じ名前を二度宣言しない前提で持つ）
  */
-const STRIPE_SECRET_KEY = defineSecret('STRIPE_SECRET_KEY')
-const STRIPE_WEBHOOK_SECRET = defineSecret('STRIPE_WEBHOOK_SECRET')
-const REVENUECAT_WEBHOOK_AUTH = defineSecret('REVENUECAT_WEBHOOK_AUTH')
+const declaredSecrets = new Map<
+  FunctionEnvironment,
+  Record<SecretName, SecretParam>
+>()
+
+function secretsFor(env: FunctionEnvironment): Record<SecretName, SecretParam> {
+  let secrets = declaredSecrets.get(env)
+
+  if (!secrets) {
+    secrets = Object.fromEntries(
+      SECRET_NAMES.map((name) => [
+        name,
+        defineSecret(billingSecretName(name, env)),
+      ])
+    ) as Record<SecretName, SecretParam>
+    declaredSecrets.set(env, secrets)
+  }
+
+  return secrets
+}
 
 /**
- * この配線が使うシークレット一式。
- * `onRequest({ secrets: BILLING_SECRETS })` に渡した関数だけが値を読める。
+ * この環境の配線が使うシークレット一式。
+ * `onRequest({ secrets: billingSecrets(env) })` に渡した関数だけが値を読める。
  *
- * ⚠️ 宣言した秘密はデプロイ時に Secret Manager 側で解決されるため、
- * **3 つとも存在していないと非対話デプロイ（CI）が落ちる。**
- * Stripe だけ / IAP だけの構成でも、使わない側はダミー値で作っておく
+ * ⚠️ 宣言した秘密はデプロイ時に Secret Manager 側で解決される。index.ts が全環境の api を
+ * 作るため、`--only` で配る関数を絞っても**全環境の 9 つが存在していないと非対話デプロイ（CI）が落ちる。**
+ * Stripe だけ / IAP だけの構成や、課金を試さない環境でも、使わない分はダミー値で作っておく
  * （値が空文字なら下の配線は無効のまま動く。→ `.claude/docs/billing.md`）
  */
-export const BILLING_SECRETS = [
-  STRIPE_SECRET_KEY,
-  STRIPE_WEBHOOK_SECRET,
-  REVENUECAT_WEBHOOK_AUTH,
-]
+export function billingSecrets(env: FunctionEnvironment): SecretParam[] {
+  const secrets = secretsFor(env)
+
+  return SECRET_NAMES.map((name) => secrets[name])
+}
+
+/** production の api が使うシークレット（billingSecrets('production') と同じ） */
+export const BILLING_SECRETS = billingSecrets('production')
 
 /**
  * 購入を許可する price ID の一覧。
@@ -76,14 +124,19 @@ const BILLING_ENV_KEYS = [
 /** キャッシュキーの区切り。値に現れない文字を使う（NUL） */
 const ENV_KEY_SEPARATOR = String.fromCharCode(0)
 
-function currentEnvKey(): string {
-  return BILLING_ENV_KEYS.map((key) => process.env[key] ?? '').join(
-    ENV_KEY_SEPARATOR
-  )
+function currentEnvKey(env: FunctionEnvironment): string {
+  const keys = [
+    ...BILLING_ENV_KEYS,
+    ...SECRET_NAMES.map((name) => billingSecretName(name, env)),
+  ]
+
+  return keys.map((key) => process.env[key] ?? '').join(ENV_KEY_SEPARATOR)
 }
 
-let cached: Billing | null = null
-let cachedEnvKey: string | null = null
+const cached = new Map<
+  FunctionEnvironment,
+  { billing: Billing; envKey: string }
+>()
 
 /**
  * 課金の配線を返す。リクエスト時に呼ぶこと。
@@ -93,11 +146,17 @@ let cachedEnvKey: string | null = null
  * コールドスタートに乗る（esbuild の `--external:stripe` により実ロードされる）。
  * Stripe を使わない構成では一度も使われないコストになる。
  */
-export async function getBilling(): Promise<Billing> {
-  const envKey = currentEnvKey()
+export async function getBilling(
+  env: FunctionEnvironment = 'production'
+): Promise<Billing> {
+  const envKey = currentEnvKey(env)
+  const hit = cached.get(env)
 
   // 環境変数が差し替わった場合（主にテスト）に備えて変化を見る
-  if (cached && cachedEnvKey === envKey) return cached
+  if (hit && hit.envKey === envKey) return hit.billing
+
+  const { STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, REVENUECAT_WEBHOOK_AUTH } =
+    secretsFor(env)
 
   // .value() は未設定のとき警告を出す。キャッシュ判定より前に読むと、
   // このキーだけ警告の回数が他の 2 つと揃わない
@@ -124,7 +183,7 @@ export async function getBilling(): Promise<Billing> {
 
   const revenuecatAuth = REVENUECAT_WEBHOOK_AUTH.value()
 
-  cached = createBilling({
+  const billing = createBilling({
     firestore: getDb(),
     auth: getAuth(),
     stripe,
@@ -140,7 +199,7 @@ export async function getBilling(): Promise<Billing> {
     onSubscriptionUpgraded,
     onSubscriptionDowngraded,
   })
-  cachedEnvKey = envKey
+  cached.set(env, { billing, envKey })
 
-  return cached
+  return billing
 }

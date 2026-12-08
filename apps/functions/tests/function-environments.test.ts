@@ -81,9 +81,11 @@ describe('index.ts の export', async () => {
         [...manifest.perEnvironment].sort()
       )
 
-      // 中身は production と同じ関数（コードは 1 つ、env だけがデプロイごとに変わる）
+      // 環境ごとに別のインスタンス（自分の環境のシークレットを読む。Q-008）。
+      // production と同じものを使い回すと、staging-api が本番の決済キーで動く
       for (const name of manifest.perEnvironment) {
-        expect(group?.[name]).toBe(exported[name])
+        expect(isCloudFunction(group?.[name]), `${env}.${name}`).toBe(true)
+        expect(group?.[name]).not.toBe(exported[name])
       }
     }
   )

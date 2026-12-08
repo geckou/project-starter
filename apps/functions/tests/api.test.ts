@@ -43,23 +43,39 @@ const mockCreatePortalSession = vi.fn()
 const mockHandleStripeWebhook = vi.fn()
 const mockHandleRevenueCatWebhook = vi.fn()
 
+// どの環境の Billing を求めたかを控える（環境別の関数が自分の環境のシークレットを読むか）
+const { billingEnvironments } = vi.hoisted(() => ({
+  billingEnvironments: [] as string[],
+}))
+
 vi.mock('../src/lib/billing', () => ({
-  BILLING_SECRETS: [
-    { name: 'STRIPE_SECRET_KEY' },
-    { name: 'STRIPE_WEBHOOK_SECRET' },
-    { name: 'REVENUECAT_WEBHOOK_AUTH' },
-  ],
+  // 名前の付け方は billing-wiring.test.ts が見る。ここは環境が渡っていることだけ見る
+  billingSecrets: (env: string) =>
+    [
+      'STRIPE_SECRET_KEY',
+      'STRIPE_WEBHOOK_SECRET',
+      'REVENUECAT_WEBHOOK_AUTH',
+    ].map((name) => ({ name: env === 'production' ? name : `${name}@${env}` })),
   // getBilling は stripe を動的 import するため Promise を返す
-  getBilling: async () => ({
-    createCheckoutSession: mockCreateCheckoutSession,
-    createPortalSession: mockCreatePortalSession,
-    handleStripeWebhook: mockHandleStripeWebhook,
-    handleRevenueCatWebhook: mockHandleRevenueCatWebhook,
-  }),
+  getBilling: async (env: string) => {
+    billingEnvironments.push(env)
+
+    return {
+      createCheckoutSession: mockCreateCheckoutSession,
+      createPortalSession: mockCreatePortalSession,
+      handleStripeWebhook: mockHandleStripeWebhook,
+      handleRevenueCatWebhook: mockHandleRevenueCatWebhook,
+    }
+  },
 }))
 // layer:billing:end
 
-import { api, app } from '../src/api'
+import { api, app, createApi } from '../src/api'
+
+// import 時に作られた production の api の設定。以降のケースが createApi を呼んでも
+// 実行順に左右されないよう、ここで控えておく
+const optionsAtImport = [...onRequestOptions]
+const productionOptions = optionsAtImport[0]
 
 let server: Server
 let baseUrl: string
@@ -118,29 +134,98 @@ describe('api', () => {
 
   describe('onRequest の設定', () => {
     it('app をそのまま onRequest に渡している', () => {
-      expect(onRequestOptions).toHaveLength(1)
+      expect(optionsAtImport).toHaveLength(1)
       expect(api).toBe(app)
     })
 
     // 既定は無制限で、リトライ嵐や攻撃的なリクエストがそのまま課金額になる
     it('maxInstances でコストに蓋をする', () => {
-      expect(onRequestOptions[0].maxInstances).toBeTypeOf('number')
+      expect(productionOptions.maxInstances).toBeTypeOf('number')
     })
 
     // layer:billing:start
     // 回帰: 秘密を .env で配ると関数の環境変数としてデプロイされ、閲覧者ロールでも
     // Cloud Console / gcloud functions describe から読める。Secret Manager から
     // マウントするために、宣言を onRequest の secrets に渡す必要がある
-    it('BILLING_SECRETS を secrets として宣言する', () => {
-      const secretNames = (
-        onRequestOptions[0].secrets as { name: string }[]
-      ).map((secret) => secret.name)
+    it('production の api は接尾辞なしのシークレットを宣言する', () => {
+      const secretNames = (productionOptions.secrets as { name: string }[]).map(
+        (secret) => secret.name
+      )
 
       expect(secretNames).toEqual([
         'STRIPE_SECRET_KEY',
         'STRIPE_WEBHOOK_SECRET',
         'REVENUECAT_WEBHOOK_AUTH',
       ])
+    })
+
+    // Q-008: staging-api が本番のシークレット（本番の決済キー）で動かないこと
+    it('環境別の api は自分の環境のシークレットを宣言する', () => {
+      createApi('staging')
+
+      const secretNames = (
+        onRequestOptions[onRequestOptions.length - 1]?.secrets as {
+          name: string
+        }[]
+      ).map((secret) => secret.name)
+
+      expect(secretNames).toEqual([
+        'STRIPE_SECRET_KEY@staging',
+        'STRIPE_WEBHOOK_SECRET@staging',
+        'REVENUECAT_WEBHOOK_AUTH@staging',
+      ])
+    })
+    // layer:billing:end
+  })
+
+  // Q-008: develop-api / staging-api は production とは別のインスタンスで、自分の環境で動く
+  describe('環境別の api', () => {
+    let stagingServer: Server
+    let stagingBaseUrl: string
+
+    beforeAll(async () => {
+      // onRequest は素通しのモックなので、返り値は Express アプリそのもの
+      stagingServer = createServer(
+        createApi('staging') as unknown as express.Express
+      )
+      await new Promise<void>((resolve) => {
+        stagingServer.listen(0, resolve)
+      })
+      stagingBaseUrl = `http://127.0.0.1:${
+        (stagingServer.address() as AddressInfo).port
+      }`
+    })
+
+    afterAll(async () => {
+      await new Promise<void>((resolve) => {
+        stagingServer.close(() => resolve())
+      })
+    })
+
+    it('GET /health が自分の環境名を返す', async () => {
+      const response = await fetch(`${stagingBaseUrl}/health`)
+
+      expect(await response.json()).toEqual({
+        status: 'ok',
+        environment: 'staging',
+      })
+    })
+
+    // layer:billing:start
+    it('自分の環境の Billing で処理する', async () => {
+      mockHandleStripeWebhook.mockResolvedValueOnce({
+        status: 200,
+        body: { received: true },
+      })
+      billingEnvironments.length = 0
+
+      const response = await fetch(`${stagingBaseUrl}/webhooks/stripe`, {
+        method: 'POST',
+        body: '{}',
+      })
+
+      expect(response.status).toBe(200)
+      expect(billingEnvironments).toEqual(['staging'])
     })
     // layer:billing:end
   })
@@ -150,7 +235,10 @@ describe('api', () => {
       const response = await fetch(`${baseUrl}/health`)
 
       expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({ status: 'ok' })
+      expect(await response.json()).toEqual({
+        status: 'ok',
+        environment: 'production',
+      })
     })
 
     // 回帰: ALLOWED_ORIGINS の検査をモジュール読み込み時に置くと、
