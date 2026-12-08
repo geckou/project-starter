@@ -56,10 +56,10 @@ match /posts/{postId} {
 - **誰でも読める（公開）**: `allow read: if true`
 - **管理者のみ**: `request.auth.token.admin == true`
 
-注意: 全環境が 1 つの Firebase プロジェクトに同居するため、環境ごとにコレクションを分けるなら
-環境ごとに明示的な match を追加する（`match /dev_posts/{postId}`, `match /stg_posts/{postId}`）。
-ワイルドカード `/{prefix}posts` はセグメント内マッチ不可のため使えない
-（`firestore.rules` 内のコメント参照）。
+注意: Firestore は環境ごとにデータベースが分かれている（develop / staging / 本番の `(default)`）。
+コレクション名に環境の接頭辞（`dev_` / `stg_`）は付けない。ルールは各環境のデータベースへ同じものが
+配られる（→ `.claude/docs/git-workflow.md`「Firestore は環境ごとにデータベースを分ける」）。
+Functions から読み書きするときは `getDb()`（`apps/functions/src/lib/firestore.ts`）を使う。
 
 ### 3. API エンドポイントの追加
 

@@ -84,6 +84,9 @@ FUNCTIONS_ENV_KEYS=(
   STRIPE_PORTAL_RETURN_URL
   SYNC_SUBSCRIPTION_CLAIMS
   # layer:billing:end
+  # layer:firebase:start
+  FIRESTORE_DATABASE_ID
+  # layer:firebase:end
   SENTRY_DSN
 )
 # layer:functions:end
@@ -177,6 +180,50 @@ if [ "${ENV}" = "production" ]; then
   fi
 fi
 # layer:billing:end
+
+# layer:firebase:start
+# Firestore のデータベースの取り違えを止める。
+#
+# 環境ごとに名前付きデータベースを持ち、ID は環境名と決めている（production は (default)）。
+# ルールとインデックスは deploy.sh がその ID のデータベースへ配る（scripts/lib/deploy-targets.mjs の
+# firestoreDatabaseFor）。アプリが読む値がこれと食い違うと、staging のアプリが本番のデータを
+# 読み書きするか、ルールの配られていないデータベースを使う
+# （→ .claude/docs/git-workflow.md「Firestore は環境ごとにデータベースを分ける」）
+case "${ENV}" in
+  production) EXPECTED_FIRESTORE_DATABASE="(default)" ;;
+  develop | staging) EXPECTED_FIRESTORE_DATABASE="${ENV}" ;;
+  *) EXPECTED_FIRESTORE_DATABASE="" ;;
+esac
+
+if [ -n "${EXPECTED_FIRESTORE_DATABASE}" ]; then
+  # Web（NEXT_PUBLIC_）と Functions / Mobile は別のキーを読む。片方だけ設定されていると、
+  # staging の Web は staging のデータベース、staging-api は (default)（本番）を使う。
+  # 片方だけ・値が違うは止める。両方とも未設定は、この仕組みを取り込む前の派生のために警告に留める
+  WEB_FIRESTORE_DATABASE=$(read_env_value NEXT_PUBLIC_FIRESTORE_DATABASE_ID)
+  SERVER_FIRESTORE_DATABASE=$(read_env_value FIRESTORE_DATABASE_ID)
+
+  if [ "${WEB_FIRESTORE_DATABASE}" != "${SERVER_FIRESTORE_DATABASE}" ]; then
+    echo "[error] .env.${ENV} の NEXT_PUBLIC_FIRESTORE_DATABASE_ID（${WEB_FIRESTORE_DATABASE:-未設定}）と FIRESTORE_DATABASE_ID（${SERVER_FIRESTORE_DATABASE:-未設定}）が違います"
+    echo "  Web と Functions / Mobile が別のデータベースを使います。両方に同じ値（${EXPECTED_FIRESTORE_DATABASE}）を設定してください"
+    exit 1
+  fi
+
+  if [ -z "${WEB_FIRESTORE_DATABASE}" ] && [ "${ENV}" != "production" ]; then
+    echo "[warn] .env.${ENV} に Firestore のデータベース ID がありません。(default)（本番）のデータを読み書きします"
+    echo "  環境ごとにデータを分けるなら NEXT_PUBLIC_FIRESTORE_DATABASE_ID / FIRESTORE_DATABASE_ID に ${EXPECTED_FIRESTORE_DATABASE} を設定してください"
+  fi
+
+  for firestore_key in NEXT_PUBLIC_FIRESTORE_DATABASE_ID FIRESTORE_DATABASE_ID; do
+    firestore_value=$(read_env_value "${firestore_key}")
+
+    if [ -n "${firestore_value}" ] && [ "${firestore_value}" != "${EXPECTED_FIRESTORE_DATABASE}" ]; then
+      echo "[error] .env.${ENV} の ${firestore_key}=${firestore_value} が ${ENV} のデータベース（${EXPECTED_FIRESTORE_DATABASE}）と違います"
+      echo "  ルールとインデックスは ${EXPECTED_FIRESTORE_DATABASE} に配られます。値を揃えてください"
+      exit 1
+    fi
+  done
+fi
+# layer:firebase:end
 
 # 全文コピー（ルートの .env.local と apps/web/.env.development.local）。
 #

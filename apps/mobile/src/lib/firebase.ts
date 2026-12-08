@@ -6,6 +6,7 @@ import { initFirebase } from '@geckou/shared/firebase'
 import { initializeAuth, getReactNativePersistence } from 'firebase/auth'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import Constants from 'expo-constants'
+import { getFirestore } from 'firebase/firestore'
 
 const extra = Constants.expoConfig?.extra ?? {}
 
@@ -26,12 +27,19 @@ const isConfigured = Object.values(firebaseConfig).every(
 
 // React Native では getAuth() だと永続化されず、アプリ再起動でログイン状態が消える。
 // AsyncStorage を使った永続化付きで Auth を初期化する
-const { app, auth, db } = isConfigured
+const { app, auth } = isConfigured
   ? initFirebase(firebaseConfig, (firebaseApp) =>
       initializeAuth(firebaseApp, {
         persistence: getReactNativePersistence(AsyncStorage),
       })
     )
-  : { app: null, auth: null, db: null }
+  : { app: null, auth: null }
+
+// この環境のデータを置く Firestore データベース。production は (default)、develop / staging は
+// 環境名と同じ ID の名前付きデータベース（→ .claude/docs/git-workflow.md「Firestore は環境ごとに
+// データベースを分ける」）。initFirebase が返す db は常に (default) を向くので使わない
+const db = app
+  ? getFirestore(app, extra.firestoreDatabaseId || '(default)')
+  : null
 
 export { app, auth, db }

@@ -63,6 +63,16 @@ function createNotConfiguredProxy<T extends object>(): T {
 export const adminAuth = adminApp
   ? getAuth(adminApp)
   : createNotConfiguredProxy<ReturnType<typeof getAuth>>()
+// この環境のデータを置くデータベース（クライアントの firebase-firestore.ts と同じ値を読む）。
+// エミュレーターでは (default) を使う。ルールが (default) に対してしか読み込まれないため
+// （→ firebase-firestore.ts）。クライアントと同じデータベースを見るよう、クライアントの
+// フラグ（NEXT_PUBLIC_USE_FIREBASE_EMULATOR）も見る
+const firestoreDatabaseId =
+  process.env.FIRESTORE_EMULATOR_HOST ||
+  process.env.NEXT_PUBLIC_USE_FIREBASE_EMULATOR === 'true'
+    ? '(default)'
+    : process.env.NEXT_PUBLIC_FIRESTORE_DATABASE_ID || '(default)'
+
 export const adminDb = adminApp
-  ? getFirestore(adminApp)
+  ? getFirestore(adminApp, firestoreDatabaseId)
   : createNotConfiguredProxy<ReturnType<typeof getFirestore>>()

@@ -80,6 +80,8 @@ const config: ExpoConfig = {
     firebaseStorageBucket: process.env.FIREBASE_STORAGE_BUCKET ?? '',
     firebaseMessagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID ?? '',
     firebaseAppId: process.env.FIREBASE_APP_ID ?? '',
+    // この環境のデータを置く Firestore データベース（未設定なら (default)。src/lib/firebase.ts が読む）
+    firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID ?? '',
     // Sentry の environment（src/lib/sentry.ts が読む）。EAS Build が入れるビルド
     // プロファイル名（development / preview / production）。手元のビルドは local
     sentryEnvironment: process.env.EAS_BUILD_PROFILE ?? 'local',

@@ -349,6 +349,12 @@ Auth しか要らないページに Firestore SDK が乗らないようにする
 のときは `firebase-app.ts` が Firestore / Storage を動的 import して接続を確定させるので、
 利用側で意識する必要はない（本番のバンドルには入らない）。
 
+**Firestore のデータベースは環境ごとに違う**（develop / staging は名前付きデータベース、本番は `(default)`）。
+`firebase-firestore.ts` の `db` と `firebase-admin.ts` の `adminDb` は `NEXT_PUBLIC_FIRESTORE_DATABASE_ID`
+を見てその環境のデータベースを返すので、**`getFirestore()` を直接呼ばずにこの 2 つを使う**（引数なしでは
+常に本番の `(default)` を返す）。Functions は `apps/functions/src/lib/firestore.ts` の `getDb()`
+（→ `.claude/docs/git-workflow.md`「Firestore は環境ごとにデータベースを分ける」）。
+
 ### アップロードの制限（`storage.rules`）
 
 `users/{uid}/**` への書き込みは本人のみで、さらに次の 2 つを満たすものに限る。

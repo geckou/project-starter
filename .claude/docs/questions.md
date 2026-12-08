@@ -30,24 +30,6 @@
 - 進めた範囲: 保留の手前までに済ませたこと（あれば）
 -->
 
-### Q-007 Firestore のデータとルールを、名前付きデータベースで環境ごとに分けるか
-
-- 発生: 2026-11-25 / #408（相乗り構成を唯一の構成にし、Functions を環境別に配る）の対応中
-- 種別: データモデル / セキュリティ
-- 状況: Functions は環境ごとに配り分けられるようにした（`develop-api` / `staging-api` / `api`）。
-  Firestore は (default) DB 1 つを全環境で共有しており、develop / staging から本番データに触れるうえ、
-  ルールを staging で先に確かめる場所が無い。#408 の提案 3 で「要検討」とされた部分
-- 選択肢:
-  - A) 環境ごとに名前付き DB（`develop` / `staging` / (default) を本番）を持つ（推奨）— データが環境で分かれ、
-    `firebase.json` の `firestore` を配列にすれば DB ごとにルールを持てる。ただし `--only firestore:<DB>`
-    相当で staging の DB だけへ配れるかは**未検証**。Admin SDK / クライアントの DB 指定、エミュレーター、
-    ルールテストの分岐も要る
-  - B) (default) DB を共有したまま、コレクション名の接頭辞（`stg_` / `dev_`）で分ける — 今の
-    `firestore.rules` のコメントの方式。追加の仕組みは要らないが、ルールは全環境で 1 つのまま
-  - C) 現状維持（全環境で同じデータ・同じルール）
-- ブロック: Firestore の環境分離（ルール・Admin SDK・クライアントの DB 指定・`deploy-targets.mjs` の `firestore` の扱い）
-- 進めた範囲: #408 で Functions の配り分けまで。Firestore は production からだけ配る従来の扱いのまま
-
 <!-- layer:billing:start -->
 
 ### Q-008 課金のシークレットを環境ごとに分けるか
@@ -75,6 +57,23 @@
 ---
 
 ## 回答済み
+
+### Q-007 Firestore のデータとルールを、名前付きデータベースで環境ごとに分けるか
+
+- 回答: 2026-12-08 / **A（環境ごとに名前付きデータベースを持つ）を採用**
+- 判断の理由:
+  - develop / staging から本番のデータに触れなくなり、ルールを staging のデータベースで先に確かめられる
+  - B（コレクション名の接頭辞）はルールが全環境で 1 つのままで、staging で確かめる場所ができない
+- 反映済み: データベース ID は環境名（production は `(default)`）。`deploy-targets.mjs` が `firestore` を
+  `firestore:<環境名>` へ展開し、`deploy.sh` が `database` だけを差し替えた一時的な設定ファイルで配る
+  （`firebase.json` を配列にするとエミュレーターがルールを読まなくなるため）。データベースが無ければ作らずに
+  飛ばす（CLI に任せると nam5 に作られる）。アプリは `NEXT_PUBLIC_FIRESTORE_DATABASE_ID` / `FIRESTORE_DATABASE_ID`
+  を読み、`use-env.sh` が環境名との食い違いを止める。手順は `.claude/docs/git-workflow.md`「Firestore は環境ごとに
+  データベースを分ける」
+- 未検証: 実プロジェクトでのデプロイ（`firestore:databases:get` の失敗時の文言、名前付きデータベースへの
+  ルール・インデックスの反映）
+- 再考の目安: firebase-tools のエミュレーターが複数データベースのルールに対応したら、`firebase.json` を配列にして
+  一時的な設定ファイルをやめる
 
 ### Q-009 `next/font/google` でビルドが落ちる件（#411）を、Next.js 16 への更新で直すか
 

@@ -12,8 +12,9 @@ initializeApp()
 
 // --- 環境別 ---
 // 環境ごとに 1 つずつ配る（HTTP API のように、クライアントが環境ごとの URL を選ぶもの）。
-// Firestore / Storage / Auth のトリガーはここに入れない — データは全環境で 1 つなので、
-// 3 環境ぶんが同じ書き込みで全部発火する（→ 全環境共通に置く）。
+// Firestore / Storage / Auth のトリガーはここに入れない — Storage と Auth は全環境で 1 つなので、
+// 3 環境ぶんが同じ書き込みで全部発火する（→ 全環境共通に置く）。Firestore のトリガーは
+// database を指定しなければ (default)（本番）だけを見るので、全環境共通に置けば本番でだけ動く。
 // develop / staging は `<環境名>-<名前>`、production は `<名前>` のままで配る。
 // production の名前を変えないのは、配信済みのクライアントが持つ URL を壊さないため
 const perEnvironment = {
