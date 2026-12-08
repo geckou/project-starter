@@ -204,7 +204,9 @@ core から加算で組み直した構成を、それぞれインストールし
    （減算と同じ扱い。→「マーカー」）。残すと `check-layers.mjs` が「未定義の層のマーカーです」で
    落ちる。どこにあるかは `git grep -nE 'layer:[a-z, ]*<層>'` で探す（`scripts/use-env.sh`、
    `.claude/docs/architecture.md`、`.env.example` など）。消した範囲を説明している文章が
-   周りにあれば、あわせて直す
+   周りにあれば、あわせて直す。ただし層の仕組み自体のファイル（`scripts/lib/layers.mjs` の
+   `SELF_DOCUMENTING` に載っているもの。`layers.json`・`scripts/*-layer*.mjs`・本書など）に書かれた
+   マーカーは説明用の例なので消さない
 3. **残す層の項目を実態に合わせる。** 派生に無い `files` / `deps` / `scripts` / `json` / `replace`
    を消す。`check-layers.mjs` が存在しないものを 1 件ずつ挙げるので、それを潰していく。
    `apps/*` / `packages/*` の `package.json` に `private` も `publishConfig` も無いものがあれば、
@@ -212,10 +214,13 @@ core から加算で組み直した構成を、それぞれインストールし
 4. **`blocks` を作り直す。** テンプレートの `blocks` は本体のファイル配置なので、派生の
    ツリーにあるマーカーを走査して並べ直す。複数の層を並べたマーカーのファイルは、並んだ
    全部の層の `blocks` に入れる。`check-layers.mjs` が見るのは git が追跡しているファイルだけなので、
-   走査も `git grep -lE 'layer:[a-z, ]+:start'` で行う（`grep -r` だとビルドの生成物なども拾う）
+   走査も `git grep -lE 'layer:[a-z, ]+:start'` で行う（`grep -r` だとビルドの生成物なども拾う）。
+   `SELF_DOCUMENTING` に載っているファイルは検査の対象外なので、`blocks` には入れない
+   （入れると「マーカーがありません」で落ちる）
 5. **`env` を合わせる。** 派生で足した環境変数のキーを該当する層の `env` に足す。
-   `.env.example` の該当キーを層マーカーで囲む（囲まないと `check-layers.mjs` が
-   「マーカーの外にあります」で落ちる）
+   `.env.example` では、core 以外の層のキーをその層のマーカーで囲み、core のキーは
+   どのマーカーにも入れない（逆にすると `check-layers.mjs` が「マーカーの外にあります」/
+   「core.env のキーが層のマーカー内にあります」で落ちる）
 6. **外せない層に `removable: false` を付ける。** テンプレートでは外せる層でも、派生の
    残る側のコードがその層のファイルを import していると、外した時点で型チェックやビルドが壊れる
    （例: core 側の画面が firebase 層の `packages/shared/src/stores` を広く使っている）。
