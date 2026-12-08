@@ -48,8 +48,9 @@
    ```
 
    Functions は環境ごとに配る（`develop-api` / `staging-api` / `api`。→ `.claude/docs/git-workflow.md`）。
-   上の URL は本番の `api` に届く。staging で課金を確かめるなら、テストモードの Webhook を
-   `…/staging-api/webhooks/stripe` に別途登録する（シークレットの扱いは `.claude/docs/questions.md` Q-008）
+   上の URL は本番の `api` に届く。staging で課金を確かめるなら、**テストモード**の Webhook を
+   `…/staging-api/webhooks/stripe` に別に登録し、その署名シークレットを
+   `STRIPE_WEBHOOK_SECRET_STAGING` に入れる（→ 1-2。環境ごとにシークレットの名前が違う）
 
    送信するイベントに以下の4つを選ぶ:
 
@@ -69,18 +70,40 @@
 Cloud Console や `gcloud functions describe` から読める。決済キーが読めれば任意の課金操作が、
 署名シークレットが読めれば偽の Webhook イベントの注入ができる。
 
-```bash
-# 対象の Firebase プロジェクトを選んでから（秘密はプロジェクトごとに別物）
-yarn env:develop
+**全環境が 1 つの Firebase プロジェクトに同居するので、秘密は名前で環境を分ける。**
+production は接尾辞なし、develop / staging は `_DEVELOP` / `_STAGING` を付ける
+（`apps/functions/src/lib/billing.ts` の `billingSecretName`）。`staging-api` は
+`STRIPE_SECRET_KEY_STAGING` だけを読み、本番の決済キーはマウントされない。
 
-firebase functions:secrets:set STRIPE_SECRET_KEY
+| 環境 | 関数 | 読む秘密 |
+| --- | --- | --- |
+| production | `api` | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `REVENUECAT_WEBHOOK_AUTH` |
+| staging | `staging-api` | `STRIPE_SECRET_KEY_STAGING` / `STRIPE_WEBHOOK_SECRET_STAGING` / `REVENUECAT_WEBHOOK_AUTH_STAGING` |
+| develop | `develop-api` | `STRIPE_SECRET_KEY_DEVELOP` / `STRIPE_WEBHOOK_SECRET_DEVELOP` / `REVENUECAT_WEBHOOK_AUTH_DEVELOP` |
+
+```bash
+firebase functions:secrets:set STRIPE_SECRET_KEY            # 本番モードの sk_live_...
 firebase functions:secrets:set STRIPE_WEBHOOK_SECRET
+firebase functions:secrets:set STRIPE_SECRET_KEY_STAGING    # テストモードの sk_test_...
+firebase functions:secrets:set STRIPE_WEBHOOK_SECRET_STAGING
 ```
 
-> ⚠️ **billing 層を使うなら 3 つとも作る。** `defineSecret()` で宣言した秘密は
+> ⚠️ **billing 層を使うなら、上の表の 9 つを全部作る。** `defineSecret()` で宣言した秘密は
 > デプロイ時に Secret Manager 側で解決され、**存在しないと非対話デプロイ（CI）は
 > その場で落ちる**（firebase-tools の `ensureSecret`）。Stripe だけ / IAP だけの構成でも、
 > 使わない側は**ダミー値で作っておく**（値が空文字なら配線は無効のまま動く）。
+> **`--only` で配る関数を絞っても、コード全体で宣言した秘密が全部解決される**（firebase-tools の
+> `resolveParams` は `build.params` 全体を見る）。production だけを配る場合でも `_DEVELOP` /
+> `_STAGING` の秘密が無ければ落ちるので、課金を試さない環境の分もダミーで作る。
+>
+> ```bash
+> for name in STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET REVENUECAT_WEBHOOK_AUTH; do
+>   printf '' | firebase functions:secrets:set "${name}_DEVELOP" --data-file -
+> done
+> ```
+>
+> 既存の派生プロジェクトがこの変更を取り込むときは、**次のデプロイの前に** `_DEVELOP` / `_STAGING` の
+> 6 つを作る（作らないと本番のデプロイも落ちる）。
 >
 > ```bash
 > printf '' | firebase functions:secrets:set REVENUECAT_WEBHOOK_AUTH --data-file -
@@ -98,13 +121,14 @@ firebase functions:secrets:destroy STRIPE_SECRET_KEY
 ```
 
 関数へのマウントは配線側が担う。`apps/functions/src/lib/billing.ts` が
-`defineSecret()` で宣言し、`api.ts` の `onRequest({ secrets: BILLING_SECRETS }, app)` に
-渡した関数だけが値を読める。**秘密を増やしたらこの 2 箇所に足す。**
+`defineSecret()` で宣言し（`SECRET_NAMES`）、`api.ts` で `onRequest({ secrets: billingSecrets(env) }, …)`
+に渡した関数だけが値を読める。**秘密を増やしたら `SECRET_NAMES` と、値を読む `getBilling` に足す。**
 
 > ⚠️ 秘密を差し替えたら**再デプロイが要る**。関数は登録時点のバージョンに固定される。
 
 **エミュレーターでは `apps/functions/.secret.local` を読む**（`KEY=value` 形式。
-gitignore 済み）。Secret Manager へは行かないので、ローカルではここに書く。
+gitignore 済み）。Secret Manager へは行かないので、ローカルではここに書く。エミュレーターでも
+`develop-api` / `staging-api` で課金を試すなら、`_DEVELOP` / `_STAGING` の名前で書く
 
 ### 1-3. 秘密でない環境変数を設定する
 
@@ -163,8 +187,8 @@ yarn env:develop
 > 渡っていない状態になりうる。`allowTestMode` は任意プロパティで型チェックもテストも
 > 通ってしまうため、env を設定しても直らないときはここを確認する。
 
-キーは環境ごとの Firebase プロジェクトの Secret Manager に入る（→ 1-2）ので、
-環境の切り替えでキーも入れ替わる。ローカルは `apps/functions/.secret.local`。
+キーは環境ごとに名前の違う秘密として Secret Manager に入る（→ 1-2）ので、
+環境ごとの関数がそれぞれ自分のキーを読む。ローカルは `apps/functions/.secret.local`。
 
 `yarn env:<環境名>` は **production 以外の `.env` に本番キー（`sk_live_` / `rk_live_`）が
 残っているとエラーで停止する。**開発中の操作が実在するカードに課金される事故を防ぐため
@@ -178,9 +202,9 @@ yarn env:develop
 
 | 用途 | 取得元 | 書く先 |
 | --- | --- | --- |
-| ローカル開発 | `stripe listen` が起動時に表示する値 | `.env.develop` |
-| テストモードのデプロイ先 | Dashboard（テストモード）の Webhook 設定 | `.env.staging` |
-| 本番 | Dashboard（本番モード）の Webhook 設定 | `.env.production` |
+| ローカル開発 | `stripe listen` が起動時に表示する値 | `apps/functions/.secret.local` の `STRIPE_WEBHOOK_SECRET` |
+| テストモードのデプロイ先 | Dashboard（テストモード）の Webhook 設定（`…/staging-api/webhooks/stripe`） | Secret Manager の `STRIPE_WEBHOOK_SECRET_STAGING` |
+| 本番 | Dashboard（本番モード）の Webhook 設定（`…/api/webhooks/stripe`） | Secret Manager の `STRIPE_WEBHOOK_SECRET` |
 
 #### Test Clock でサブスクの時間を進める
 
@@ -250,8 +274,8 @@ yarn dev:web
 ### 1-6. 本番へ
 
 1. 本番モードで 1-1 をやり直す（price ID も Webhook シークレットも別物になる）
-2. `yarn env:production` で切り替え、本番プロジェクトの Secret Manager に
-   1-2 の手順で秘密を登録し直す（秘密はプロジェクトごとに別物）
+2. 本番モードの値を、接尾辞なしの秘密（`STRIPE_SECRET_KEY` など）に 1-2 の手順で登録する
+   （staging / develop は `_STAGING` / `_DEVELOP` の別の秘密なので影響しない）
 3. `yarn deploy:production`
 4. Webhook のエンドポイント URL を本番の Functions に向ける
 5. **特定商取引法に基づく表記**のページを用意する（日本で有料サービスを提供する場合は必須）
@@ -306,7 +330,9 @@ RevenueCat Dashboard > Integrations > Webhooks:
 https://<region>-<project-id>.cloudfunctions.net/api/webhooks/revenuecat
 ```
 
-本番の `api` に届く URL。staging（`staging-api`）へは届かない（→ Stripe の手順と同じ注記）。
+本番の `api` に届く URL。staging（`staging-api`）へは届かない。staging で試すなら
+`…/staging-api/webhooks/revenuecat` を別に登録し、その Authorization header value を
+`REVENUECAT_WEBHOOK_AUTH_STAGING` に入れる（→ 1-2）。
 
 Authorization header value に `REVENUECAT_WEBHOOK_AUTH` と**同じ値**を設定する。
 
@@ -496,7 +522,8 @@ yarn test:rules  # Firestore / Storage ルール（要 Firebase エミュレー�
 - [ ] Test Clock で更新・支払い失敗・失効の遷移を確認した
 - [ ] 秘密（`STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` / `REVENUECAT_WEBHOOK_AUTH`）が
       `.env` ではなく Secret Manager にある（`firebase functions:secrets:set`）。
-      **使わないプロバイダの分もダミー値で作った**（未作成だと CI のデプロイが落ちる）
+      **使わないプロバイダの分、配る環境（`_DEVELOP` / `_STAGING`）の分もダミー値で作った**
+      （未作成だと CI のデプロイが落ちる）
 - [ ] 本番プロジェクトの Secret Manager に本番モードの値を登録し、再デプロイした
       （関数は登録時点のバージョンに固定される）
 - [ ] 本番モードの price ID / Webhook シークレットに差し替えた

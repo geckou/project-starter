@@ -1,6 +1,6 @@
 import { initializeApp } from 'firebase-admin/app'
 
-import { api } from './api'
+import { api, createApi } from './api'
 
 initializeApp()
 
@@ -15,10 +15,9 @@ initializeApp()
 // Firestore / Storage / Auth のトリガーはここに入れない — データは全環境で 1 つなので、
 // 3 環境ぶんが同じ書き込みで全部発火する（→ 全環境共通に置く）。
 // develop / staging は `<環境名>-<名前>`、production は `<名前>` のままで配る。
-// production の名前を変えないのは、配信済みのクライアントが持つ URL を壊さないため
-const perEnvironment = {
-  api,
-}
+// production の名前を変えないのは、配信済みのクライアントが持つ URL を壊さないため。
+// 環境ごとに別のインスタンスを作り、それぞれが自分の環境のシークレットを読む
+// （staging-api が STRIPE_SECRET_KEY_STAGING を読む。→ lib/billing.ts の billingSecretName）
 
 // --- 全環境共通 ---
 // production のデプロイでだけ配る（Firestore / Storage / Auth のトリガー、スケジュール実行など）
@@ -29,5 +28,9 @@ const perEnvironment = {
 export { api }
 
 // develop / staging（グループ。デプロイ後の名前は develop-api / staging-api）
-export const develop = perEnvironment
-export const staging = perEnvironment
+export const develop = {
+  api: createApi('develop'),
+}
+export const staging = {
+  api: createApi('staging'),
+}
