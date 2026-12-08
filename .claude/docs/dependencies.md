@@ -84,6 +84,37 @@
    （依存更新はリリース単位に束ねる意味が薄いため）。マージ = 本番デプロイになる点は
    変わらないので、タイミングは人が選ぶ
 
+## Next.js 16 への更新（派生プロジェクト）
+
+テンプレートは Next.js 16（`^16.5.0`）に上げた（#412）。`apps/` とルートの `package.json` は
+Template Sync の対象外なので、**派生プロジェクトでは手で上げる**。16.0.x には `next/font/google` の
+修正（拡張子の無いフォント URL でビルドが落ちる。#411）が入っていないので、下限は 16.5.0。
+
+1. `next` を `^16.5.0` に上げる（`apps/web/package.json` とルートの `package.json`）
+2. `@geckou/eslint-config` を `^0.5.0` に上げる（参照している全ワークスペース）。0.5.0 から
+   `eslint-config-next@16` の flat config を直接読む（16 を FlatCompat で読み込むと落ちる）
+3. `apps/web/src/middleware.ts` を `proxy.ts` に改名し、`export function middleware` を
+   `export function proxy` にする（`npx @next/codemod@canary middleware-to-proxy .` でもよい）。
+   テストの import も直す。`config` に `runtime` を書いていたら消す（proxy は Node.js runtime 固定で、
+   書くと `next build` が落ちる）。Edge runtime でしか動かない処理に頼っているなら、`middleware.ts` のまま残す
+4. `layers.json` の `apps/web/src/middleware.ts` / `apps/web/tests/middleware.test.ts` を新しいパスに直す
+   （`layers.json` も同期対象外）
+5. `yarn install` のあと `yarn build` を 1 回通す。`next build` が `apps/web/tsconfig.json` を書き換える
+   （`jsx: "react-jsx"` と `.next/dev/types/**/*.ts` の追加）ので、その差分もコミットする
+6. `next/font` の暫定対応（`postinstall` で `loader.js` を書き換えるスクリプト等）を入れていたら外す
+7. ルートの `resolutions` に `"eslint-plugin-react-hooks": "^5"` があれば外す。テンプレートでは外した
+   （`eslint-config-next@16` は v7 を要求し、v5 に押さえると公開している設定と違うルールで lint することになる）。
+   v7 は React Compiler 系のルール（`react-hooks/set-state-in-effect` 等）を足すので、派生のコードで新しく指摘が出うる
+8. 先にこの更新を済ませてから `/add-firebase` を使う。firebase 層のルート保護は `proxy.ts` に入るので、
+   `middleware.ts` のままの派生に足すと、Next 15 では読まれない `proxy.ts` ができてルート保護が効かない
+9. `firebase-tools` を 15.32.0 以上に上げる（`yarn upgrade firebase-tools@^15`。レンジが `^15` のままでも、
+   `yarn.lock` に古い版が固定されていれば `yarn install` だけでは上がらない）。proxy は Node.js runtime で動くので、
+   frameworks 統合は `.next/server/functions-config-manifest.json` の `/_middleware` を見て proxy の有無を判定する。
+   この判定を持たない版では proxy が無いものとして扱われ、**静的ページが Hosting から直接配信されて proxy の
+   Basic 認証を通らない**（15.32.0 には判定があることを確認済み。どの版から入ったかは未確認）
+10. staging へデプロイして確かめる。静的ページにも Basic 認証がかかることを見る。frameworks 統合が対応を謳う Next は
+    `12 - 16.0` で、16.5 では `You may encounter errors` の警告が出る（警告だけで止まらない）
+
 ## Node のバージョンは 3 か所を揃える
 
 Node の要求バージョンは `.nvmrc`（開発機と CI。`ci.yml` / `deploy.yml` が読む）で決めているが、
@@ -116,8 +147,7 @@ Renovate preset は設定を配る仕組みであって、`package.json` にフ�
   "tar": ">=7.5.11",
   "@xmldom/xmldom": ">=0.8.12",
   "@tootallnate/once": ">=3.0.1",
-  "vite": "~7.3.2",
-  "eslint-plugin-react-hooks": "^5"
+  "vite": "~7.3.2"
 }
 ```
 

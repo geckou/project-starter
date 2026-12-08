@@ -571,7 +571,7 @@ fi
 for kept in \
   apps/web/src/app/page.tsx \
   apps/web/src/app/layout.tsx \
-  apps/web/src/middleware.ts \
+  apps/web/src/proxy.ts \
   packages/shared/src/theme/index.ts \
   packages/shared/src/i18n/index.ts \
   scripts/deploy.sh \

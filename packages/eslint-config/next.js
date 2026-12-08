@@ -5,25 +5,22 @@
 //
 //   export default next
 //
-// FlatCompat の baseDirectory はこのパッケージ自身を指す。next / prettier の
-// 設定と、それが持ち込むプラグインはこのパッケージの依存として解決するため、
-// 参照する側は eslint-config-next 等を持たなくてよい。
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
+// eslint-config-next は 16 から flat config を直接配る（FlatCompat で読み込むと
+// プラグインの循環参照で落ちる）。next / prettier の設定と、それが持ち込むプラグインは
+// このパッケージの依存として解決するため、参照する側は eslint-config-next 等を持たなくてよい。
 import js from '@eslint/js'
-import { FlatCompat } from '@eslint/eslintrc'
+import nextCoreWebVitals from 'eslint-config-next/core-web-vitals'
+import nextTypescript from 'eslint-config-next/typescript'
+import prettier from 'eslint-config-prettier'
 
 import { commonIgnores, sharedRules } from './rules.js'
-
-const compat = new FlatCompat({
-  baseDirectory: path.dirname(fileURLToPath(import.meta.url)),
-})
 
 export default [
   { ignores: [...commonIgnores, '.next/**', 'next-env.d.ts'] },
   js.configs.recommended,
-  ...compat.extends('next/core-web-vitals', 'next/typescript', 'prettier'),
+  ...nextCoreWebVitals,
+  ...nextTypescript,
+  prettier,
   {
     rules: {
       ...sharedRules,

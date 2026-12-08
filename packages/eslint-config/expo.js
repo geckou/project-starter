@@ -5,7 +5,7 @@
 //
 //   export default expo
 //
-// next.js と同じく FlatCompat の baseDirectory はこのパッケージ自身を指す。
+// FlatCompat の baseDirectory はこのパッケージ自身を指す。
 // mobile 層を外すとこのファイルごと落ちる（layers.json）。
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

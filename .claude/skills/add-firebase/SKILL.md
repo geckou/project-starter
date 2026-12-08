@@ -10,6 +10,10 @@ description: firebase 層（Auth + Firestore + Storage + ルール + エミュ�
 
 配線のうち機械的な部分はスクリプトが行い、**このスキルは判断が要る部分を案内する**。
 
+> ⚠️ ルート保護は `apps/web/src/proxy.ts`（Next.js 16）に入る。`apps/web/src/middleware.ts` が残っている
+> （Next 15 のままの）派生では、先に Next 16 へ上げる（→ `.claude/docs/dependencies.md`「Next.js 16 への更新」）。
+> 上げずに足すと、Next 15 は `proxy.ts` を読まないのでルート保護が効かない
+
 ## 1. 配線する（スクリプト）
 
 ```bash
@@ -29,7 +33,7 @@ yarn format
 | ファイル | `apps/web/src/lib/firebase-app.ts` / `firebase.ts`（Auth）/ `firebase-firestore.ts` / `firebase-storage.ts` / `firebase-admin.ts`、`app/{login,dashboard}/`、`app/api/session/`、`components/auth/`、`packages/shared/src/{firebase,firestore,storage,stores}/` |
 | ルール | `firestore.rules` / `storage.rules` / `firestore.indexes.json` / `tests/`（ルールテスト）/ `scripts/test-rules.sh` |
 | 依存 | `firebase` / `firebase-admin` / `@geckou/firebase-client` / `zustand` |
-| 設定 | `firebase.json` の `firestore` / `storage` / エミュレーター、`middleware.ts` のセッション Cookie 判定、`deploy.yml` のルール・インデックスのデプロイ |
+| 設定 | `firebase.json` の `firestore` / `storage` / エミュレーター、`proxy.ts` のセッション Cookie 判定、`deploy.yml` のルール・インデックスのデプロイ |
 | env | `.env.example` の `NEXT_PUBLIC_FIREBASE_*` / `FIREBASE_SERVICE_ACCOUNT_KEY` 等 |
 
 **ローカルの変更は 3-way マージで保たれる。** 衝突したファイルは実行結果に列挙されるので、
@@ -63,9 +67,9 @@ yarn format
 
 ### 2-4. 認証まわりの方針
 
-- `middleware.ts` の `PROTECTED_PATHS` に、認証が必要なパスを列挙する
+- `proxy.ts` の `PROTECTED_PATHS` に、認証が必要なパスを列挙する
 - セッション Cookie の実検証は各保護ページのサーバーコンポーネントで行う
-  （Edge runtime では firebase-admin が使えないため）。詳細は `.claude/docs/architecture.md`
+  （proxy は全リクエストで走るので、重い検証を置かない）。詳細は `.claude/docs/architecture.md`
 
 ## 3. 確認
 

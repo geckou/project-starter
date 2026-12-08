@@ -23,7 +23,7 @@ fi
 # firebase-tools が自動生成する。そのとき **hosting.source の .env** が関数の環境変数に
 # なる（firebase-tools 15 の lib/frameworks/index.js）。use-env.sh が
 # 全文コピー（apps/web/.env.development.local）を書くだけでは、サーバー専用の変数が SSR 側で undefined になる
-# （middleware の Basic 認証が dev/stg で効かない等）。
+# （proxy の Basic 認証が dev/stg で効かない等）。
 #
 # 秘密はここに入れない。apps/functions/.env と同じ理由で、関数の環境変数は
 # 閲覧者ロールでも Cloud Console / gcloud functions describe から読める。

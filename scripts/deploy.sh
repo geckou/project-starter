@@ -225,7 +225,7 @@ warn_env_not_reaching_ssr() {
 
   if [ -n "${missing}" ]; then
     echo ""
-    echo "[note] 次の値は SSR 関数（middleware・Server Component）に届きません:"
+    echo "[note] 次の値は SSR 関数（proxy・Server Component）に届きません:"
     printf '%s\n' "${missing}" | sed 's/^/  - /'
     echo "  SSR で読むものがあれば scripts/use-env.sh の WEB_SSR_ENV_KEYS に足してください。"
     echo "  Mobile / Functions 専用の値なら、このままで問題ありません。"
@@ -379,6 +379,12 @@ node -e "
       for (const target of targets) {
         const pkg = JSON.parse(fs.readFileSync(target, 'utf8'));
         pkg.dependencies = withoutWorkspaceDependencies(pkg.dependencies, names);
+        // devDependencies も落とす。npm は --omit=dev でも dev 依存まで解決するので、
+        // 未公開の version を指すワークスペース依存（version を上げた直後の
+        // @geckou/eslint-config 等）が残ると Cloud Build が ETARGET で落ちる
+        if (pkg.devDependencies) {
+          pkg.devDependencies = withoutWorkspaceDependencies(pkg.devDependencies, names);
+        }
         fs.writeFileSync(target, JSON.stringify(pkg, null, 2) + '\\n');
       }
     })

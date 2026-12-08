@@ -7,7 +7,7 @@
 
 | ディレクトリ | 説明                                                            | デプロイ先の例          |
 | ------------ | --------------------------------------------------------------- | ----------------------- |
-| `web/`       | Next.js 15 (App Router / SSR)。Tailwind CSS v4                  | Firebase Hosting（`frameworksBackend`） |
+| `web/`       | Next.js 16 (App Router / SSR)。Tailwind CSS v4                  | Firebase Hosting（`frameworksBackend`） |
 <!-- layer:mobile:start -->
 | `mobile/`    | Expo SDK 52 (iOS / Android)。NativeWind v4。不要なら `node scripts/remove-layer.mjs mobile` | App Store / Google Play |
 <!-- layer:mobile:end -->

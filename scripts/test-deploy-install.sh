@@ -104,7 +104,11 @@ else
     )
 
     const pkg = JSON.parse(readFileSync(join(REPO, "apps/functions/package.json"), "utf8"))
-    pkg.dependencies = withoutWorkspaceDependencies(pkg.dependencies, workspaceNames(REPO))
+    const names = workspaceNames(REPO)
+    pkg.dependencies = withoutWorkspaceDependencies(pkg.dependencies, names)
+    if (pkg.devDependencies) {
+      pkg.devDependencies = withoutWorkspaceDependencies(pkg.devDependencies, names)
+    }
 
     writeFileSync(join(WORK, "functions/package.json"), JSON.stringify(pkg, null, 2))
   ' 2>"$WORK/gen.log"; then

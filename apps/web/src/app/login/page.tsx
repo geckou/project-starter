@@ -33,7 +33,7 @@ function LoginInner() {
       const credential = await signInWithEmailAndPassword(auth, email, password)
 
       // サーバーにセッション cookie を発行させる
-      // （middleware.ts の保護ルート判定はこの cookie を見る）
+      // （proxy.ts の保護ルート判定はこの cookie を見る）
       const idToken = await credential.user.getIdToken()
       const response = await fetch('/api/session', {
         method: 'POST',
@@ -43,7 +43,7 @@ function LoginInner() {
 
       if (!response.ok) {
         // cookie なしでサインイン済みの中途半端な状態を残さない
-        // （middleware は cookie を見るため、残すとリダイレクトループの原因になる）
+        // （proxy は cookie を見るため、残すとリダイレクトループの原因になる）
         await auth.signOut()
         setError('セッションの作成に失敗しました')
         return

@@ -76,5 +76,12 @@ export default [
 - 共通の値（無視するパス・共有ルール）は `rules.js` に置き、各プリセットから参照する。
   `rules.js` はプラグインを読み込まないので、どのプリセットから参照しても多重定義にならない
 
+## 0.5.0 での変更
+
+- `next` プリセットは `eslint-config-next@16` の flat config を直接読む（16 を FlatCompat で読み込むと落ちる）。
+  Next.js 16 と組み合わせて使う
+- `eslint-config-next@16` は `eslint-plugin-react-hooks@7` を使う。React Compiler 系のルール
+  （`react-hooks/set-state-in-effect` 等）が加わるので、0.4 では出なかった指摘が出うる
+
 ルールを変えるときは [`geckou/project-starter`](https://github.com/geckou/project-starter) の
 `packages/eslint-config/` を直す。

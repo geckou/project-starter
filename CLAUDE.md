@@ -9,7 +9,7 @@
 
 ## プロジェクト概要
 
-Turborepo モノレポ。Next.js 15 (Web) + Expo 52 (Mobile) + Firebase Cloud Functions。
+Turborepo モノレポ。Next.js 16 (Web) + Expo 52 (Mobile) + Firebase Cloud Functions。
 共有コードは `packages/shared` に集約。このテンプレートは2つの層でできている。
 
 - **第0層（制約層）** — `.claude/hooks/`、本ファイルの規約、プロセス系スキル、
