@@ -72,27 +72,20 @@
 
 <!-- layer:billing:end -->
 
-### Q-009 `next/font/google` でビルドが落ちる件（#411）を、Next.js 16 への更新で直すか
-
-- 発生: 2026-12-08 / #411・#412 の対応中
-- 種別: 依存パッケージのメジャーアップデート
-- 状況: Next.js 15 の `next/font/google` は、Google Fonts が拡張子の無いフォント URL を返すと
-  `TypeError: Cannot read properties of null (reading '1')` でビルドごと落ちる（派生の報告では GitHub Actions 上で毎回再現）。
-  報告によると Next 16 では修正済みで、15 系へのバックポートは無い（このセッションでは未確認）。
-  メジャー更新なので `middleware.ts` → `proxy.ts` などの移行と、Firebase Hosting の frameworks 統合が
-  Next 16 を扱えるかの確認が要る
-- 選択肢:
-  - A) `apps/web` を Next.js 16 に上げる（#412）（推奨）— 根本対応。破壊的変更への追従と、
-    frameworksBackend でのビルド・デプロイの確認（エミュレーター / staging）が要る。派生へ上げ方の手順を書く
-  - B) 15 系のまま、`postinstall` で該当の 1 行を書き換えるスクリプトを配る — 依存は増えないが
-    `node_modules` の改変を抱え続け、Next の更新で行が変わると黙って効かなくなる
-  - C) A を進めるあいだだけ B を入れ、A の完了時に外す
-- ブロック: #411・#412
-- 進めた範囲: なし（依存のメジャーアップデートのため保留）
-
 ---
 
 ## 回答済み
+
+### Q-009 `next/font/google` でビルドが落ちる件（#411）を、Next.js 16 への更新で直すか
+
+- 回答: 2026-12-08 / **A（`apps/web` を Next.js 16 に上げる）を採用**
+- 判断の理由:
+  - 根本対応。15 系に修正は入らず、`node_modules` を書き換えるパッチを抱え続けずに済む
+  - 修正（拡張子の無いフォント URL への対応）は 16.5 から。16.0.x には入っていないので、レンジは `^16.5.0`
+- 反映済み: `next` を `^16.5.0`、`@geckou/eslint-config` を 0.5.0（`eslint-config-next@16` の flat config へ移行）、
+  `middleware.ts` → `proxy.ts`。派生向けの上げ方は `.claude/docs/dependencies.md`「Next.js 16 への更新」
+- 再考の目安: firebase-tools の frameworks 統合が Next 16.5 で問題を起こしたら
+  （firebase-tools 15.38 の対応表は `12 - 16.0` で、それより新しい版では警告が出る）
 
 ### Q-005 「管理下にあるリポジトリへの PR」は自律性の境界の 3 段目か
 

@@ -84,6 +84,27 @@
    （依存更新はリリース単位に束ねる意味が薄いため）。マージ = 本番デプロイになる点は
    変わらないので、タイミングは人が選ぶ
 
+## Next.js 16 への更新（派生プロジェクト）
+
+テンプレートは Next.js 16（`^16.5.0`）に上げた（#412）。`apps/` とルートの `package.json` は
+Template Sync の対象外なので、**派生プロジェクトでは手で上げる**。16.0.x には `next/font/google` の
+修正（拡張子の無いフォント URL でビルドが落ちる。#411）が入っていないので、下限は 16.5.0。
+
+1. `next` を `^16.5.0` に上げる（`apps/web/package.json` とルートの `package.json`）
+2. `@geckou/eslint-config` を `^0.5.0` に上げる（参照している全ワークスペース）。0.5.0 から
+   `eslint-config-next@16` の flat config を直接読む（16 を FlatCompat で読み込むと落ちる）
+3. `apps/web/src/middleware.ts` を `proxy.ts` に改名し、`export function middleware` を
+   `export function proxy` にする（`npx @next/codemod@canary middleware-to-proxy .` でもよい）。
+   テストの import も直す。`config` に `runtime` を書いていたら消す（proxy は Node.js runtime 固定で、
+   書くと `next build` が落ちる）。Edge runtime でしか動かない処理に頼っているなら、`middleware.ts` のまま残す
+4. `layers.json` の `apps/web/src/middleware.ts` / `apps/web/tests/middleware.test.ts` を新しいパスに直す
+   （`layers.json` も同期対象外）
+5. `yarn install` のあと `yarn build` を 1 回通す。`next build` が `apps/web/tsconfig.json` を書き換える
+   （`jsx: "react-jsx"` と `.next/dev/types/**/*.ts` の追加）ので、その差分もコミットする
+6. `next/font` の暫定対応（`postinstall` で `loader.js` を書き換えるスクリプト等）を入れていたら外す
+7. staging へデプロイして確かめる。firebase-tools 15.38 の frameworks 統合が対応を謳う Next は
+   `12 - 16.0` で、16.5 では `You may encounter errors` の警告が出る（警告だけで止まらない）
+
 ## Node のバージョンは 3 か所を揃える
 
 Node の要求バージョンは `.nvmrc`（開発機と CI。`ci.yml` / `deploy.yml` が読む）で決めているが、

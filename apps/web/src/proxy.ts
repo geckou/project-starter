@@ -21,7 +21,8 @@ type BasicAuthResult = 'allow' | 'unauthorized' | 'disabled'
 // バイト列を定数時間で比べる。=== は最初に食い違った位置で打ち切るので、応答時間から
 // 認証情報を先頭から 1 文字ずつ絞り込める。長さが違っても、受け取った側の長さぶんは
 // 必ず走査する（打ち切るのは長さの情報だけにする）。
-// Edge runtime には node:crypto の timingSafeEqual が無いので自前で持つ
+// Next 15 まで middleware は Edge runtime で動き、node:crypto の timingSafeEqual が
+// 無かったため自前で持っている（Next 16 の proxy は Node.js runtime で動く）
 function timingSafeEqual(received: Uint8Array, expected: Uint8Array) {
   let difference = received.length ^ expected.length
 
@@ -78,7 +79,7 @@ const PROTECTED_PATHS = [
 ]
 // layer:firebase:end
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   // Basic 認証（BASIC_AUTH_CREDENTIALS が設定されている環境のみ）
   const basicAuth = evaluateBasicAuth(
     request,
@@ -115,7 +116,8 @@ export function middleware(request: NextRequest) {
 
   if (!isProtected) return withNoStore(NextResponse.next())
 
-  // Cookie の存在チェックのみ（Edge runtime では firebase-admin が使えないため）。
+  // Cookie の存在チェックのみ（proxy は matcher に当たる全リクエストで走るので、
+  // firebase-admin での検証のような重い処理を置かない）。
   // セッション Cookie の実検証（verifySessionCookie）は各保護ページのサーバーコンポーネントで行う
   const session = request.cookies.get(SESSION_COOKIE_NAME)
 

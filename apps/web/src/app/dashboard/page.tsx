@@ -9,7 +9,7 @@ import { nullIfInvalidSession, SESSION_COOKIE_NAME } from '@/lib/session-cookie'
 export const dynamic = 'force-dynamic'
 
 export default async function DashboardPage() {
-  // middleware は Cookie の存在チェックのみ（Edge runtime では firebase-admin が使えない）。
+  // proxy は Cookie の存在チェックのみ（全リクエストで走るので重い検証を置かない）。
   // セッション Cookie の実検証は保護ページ側で行う
   const sessionCookie = (await cookies()).get(SESSION_COOKIE_NAME)?.value
   if (!sessionCookie) redirect('/login?redirect=/dashboard')

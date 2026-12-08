@@ -39,7 +39,7 @@ node scripts/remove-layer.mjs --target /tmp/x mobile    # 別のディレクト�
 | 対象 | 例 |
 | --- | --- |
 | ファイル・ディレクトリ | `apps/mobile/`、`firestore.rules` |
-| マーカーで囲まれた範囲 | `middleware.ts` のセッション Cookie 判定、`deploy.yml` の Expo ステップ（`ci.yml` / `smoke-test.yml` は `apps/mobile` の有無を実行時に判定するのでマーカーを持たない） |
+| マーカーで囲まれた範囲 | `proxy.ts` のセッション Cookie 判定、`deploy.yml` の Expo ステップ（`ci.yml` / `smoke-test.yml` は `apps/mobile` の有無を実行時に判定するのでマーカーを持たない） |
 | 依存・スクリプト | `apps/web` の `firebase`、ルートの `dev:mobile` |
 | 設定のキー | `firebase.json` の `functions`、`workspaces.nohoist` |
 | 環境変数 | `.env.example` の該当セクション |
@@ -92,7 +92,7 @@ node scripts/add-layer.mjs functions --dry-run          # 変更内容だけ表�
 
 ## マーカー
 
-1つのファイルに複数の層の内容が混ざる場合（`middleware.ts`・`.env.example`・CI 等）は、
+1つのファイルに複数の層の内容が混ざる場合（`proxy.ts`・`.env.example`・CI 等）は、
 コメントで範囲を囲む。
 
 ```ts

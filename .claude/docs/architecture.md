@@ -17,7 +17,7 @@ Cloud Functions なら Web・Mobile・外部サービス（Webhook 等）全て�
 
 **例外**: セッション Cookie の発行・破棄を行う `app/api/session/` のみ API Routes を許可する
 （`apps/web/src/app/api/session/route.ts`）。Cookie は Web 固有かつ same-origin で
-設定する必要があり、`middleware.ts` のルート保護がこの Cookie を前提とするため。
+設定する必要があり、`proxy.ts` のルート保護がこの Cookie を前提とするため。
 
 <!-- layer:firebase:end -->
 
@@ -98,7 +98,7 @@ instanceof で検査するので、`initFirebase` が返した `db` を `doc()` 
 
 ```
 1. /login ページ（Client Component）で Firebase Auth のログイン
-2. middleware.ts でセッション Cookie をチェックしルート保護
+2. proxy.ts でセッション Cookie をチェックしルート保護
 3. Server Component では firebase-admin でトークン検証
 4. クライアントでは onAuthStateChanged で認証状態を監視
 ```
@@ -106,20 +106,20 @@ instanceof で検査するので、`initFirebase` が返した `db` を `doc()` 
 参考実装:
 
 - ログインページ: `apps/web/src/app/login/page.tsx`
-- ミドルウェア: `apps/web/src/middleware.ts`
+- プロキシ（Next 15 までの middleware）: `apps/web/src/proxy.ts`
 
 ### session cookie の名前は `__session` 固定
 
 Cookie 名は `apps/web/src/lib/session-cookie.ts` の `SESSION_COOKIE_NAME` に集約し、
-middleware・API Route・保護ページはそこから import する。値は `__session` から変えない。
+proxy・API Route・保護ページはそこから import する。値は `__session` から変えない。
 
 Firebase Hosting は Cloud Functions / Cloud Run へ転送するリクエストから `__session` 以外の
 cookie を落とす。apps/web は framework-backed Hosting で SSR するため、別名にすると
-デプロイ環境でだけログインがループする（middleware に cookie が届かず `/login` へ戻る）。
+デプロイ環境でだけログインがループする（proxy に cookie が届かず `/login` へ戻る）。
 ローカルの `next dev` は CDN を通らないので再現しない。
 
 `__session` を使うと Hosting の CDN は cookie 付きの応答をキャッシュしなくなる。
-middleware が付ける `private, no-store` と目的が重なるが、どちらも外さない。
+proxy が付ける `private, no-store` と目的が重なるが、どちらも外さない。
 
 ### session cookie の発行は「直近のサインイン」に限る
 
@@ -159,8 +159,8 @@ import { adminAuth, adminDb } from '@/lib/firebase-admin'
 import { nullIfInvalidSession, SESSION_COOKIE_NAME } from '@/lib/session-cookie'
 
 export default async function DashboardPage() {
-  // middleware は Cookie の存在チェックのみ（Edge runtime では firebase-admin が
-  // 使えない）。セッション Cookie の実検証は保護ページ側で行う
+  // proxy は Cookie の存在チェックのみ（全リクエストで走るので重い検証を置かない）。
+  // セッション Cookie の実検証は保護ページ側で行う
   const sessionCookie = (await cookies()).get(SESSION_COOKIE_NAME)?.value
   if (!sessionCookie) redirect('/login?redirect=/dashboard')
 
@@ -253,8 +253,8 @@ firebase-tools 15 の `lib/frameworks/index.js` と `lib/functions/env.js` を�
 | 届き方 | 対象のファイル | 効くところ |
 | --- | --- | --- |
 | ビルドに埋め込まれる | Next.js の規約どおり（`.env.production.local` → `.env.local` → `.env.production` → `.env`）。手元の `next build` / `next start` は `use-env.sh` の全文コピー（`.env.production.local`）も読む。`deploy.sh` の中（事前チェック・デプロイ）は退避済みなので `.env` | `NEXT_PUBLIC_*` |
-| **関数の環境変数**になる | `.env` / `.env.<Firebase プロジェクト ID>` / `.env.<.firebaserc のエイリアス>` | SSR・middleware |
-| ファイルとして同梱され、実行時に Next が読む | `apps/web/.env.*` 全部（`deploy.sh` は `.env.*` を退避して同梱を防ぐ） | SSR・middleware |
+| **関数の環境変数**になる | `.env` / `.env.<Firebase プロジェクト ID>` / `.env.<.firebaserc のエイリアス>` | SSR・proxy |
+| ファイルとして同梱され、実行時に Next が読む | `apps/web/.env.*` 全部（`deploy.sh` は `.env.*` を退避して同梱を防ぐ） | SSR・proxy |
 
 **`next build` はローカルで走り、しかも 2 回走る。** `yarn deploy:<環境名>` の事前チェックで
 1 回、`firebase deploy` の中でアダプタがもう 1 回。`deploy.sh` は**事前チェックの前に**

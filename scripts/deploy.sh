@@ -225,7 +225,7 @@ warn_env_not_reaching_ssr() {
 
   if [ -n "${missing}" ]; then
     echo ""
-    echo "[note] 次の値は SSR 関数（middleware・Server Component）に届きません:"
+    echo "[note] 次の値は SSR 関数（proxy・Server Component）に届きません:"
     printf '%s\n' "${missing}" | sed 's/^/  - /'
     echo "  SSR で読むものがあれば scripts/use-env.sh の WEB_SSR_ENV_KEYS に足してください。"
     echo "  Mobile / Functions 専用の値なら、このままで問題ありません。"

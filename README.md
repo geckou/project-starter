@@ -60,7 +60,7 @@ node scripts/add-layer.mjs billing       # 課金を足す（前提の層も一�
 | カテゴリ     | 技術                                                         | 用途                                     |
 | ------------ | ------------------------------------------------------------ | ---------------------------------------- |
 | モノレポ管理 | Turborepo                                                    | ワークスペース間のビルド・キャッシュ管理 |
-| Web          | Next.js 15 (App Router)                                      | SSR 対応の Web アプリ                    |
+| Web          | Next.js 16 (App Router)                                      | SSR 対応の Web アプリ                    |
 | Mobile       | Expo SDK 52 (Expo Router)                                    | iOS / Android アプリ                     |
 | 言語         | TypeScript                                                   | 全パッケージ共通                         |
 | Backend      | Firebase (Auth / Firestore / Functions / Hosting)            | 認証・DB・API・ホスティング              |
@@ -590,7 +590,7 @@ ESLint / Prettier で強制できる範囲は各ワークスペースの設定�
 
 ## Basic 認証（develop / staging のみ）
 
-`apps/web/src/middleware.ts` で Basic 認証を実装している。
+`apps/web/src/proxy.ts` で Basic 認証を実装している。
 `BASIC_AUTH_CREDENTIALS` が設定されている環境でのみ有効になる。
 
 ```bash
@@ -600,7 +600,7 @@ BASIC_AUTH_CREDENTIALS=admin:secret
 # .env.production は未設定のまま → 自動的に無効
 ```
 
-production では env を設定しなければ middleware が即座に通過するので、
+production では env を設定しなければ proxy が即座に通過するので、
 分岐ロジックを書く必要はない。
 
 ---

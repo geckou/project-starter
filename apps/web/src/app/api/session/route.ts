@@ -1,6 +1,6 @@
 // 参考実装: セッション cookie の発行・破棄
 // クライアント SDK でサインイン後、idToken を POST するとセッション cookie が発行される。
-// middleware.ts はこの cookie の有無で保護ルートへのアクセスを判定する
+// proxy.ts はこの cookie の有無で保護ルートへのアクセスを判定する
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 
