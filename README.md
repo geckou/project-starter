@@ -397,7 +397,7 @@ Org へ置く順番は [`.claude/docs/git-workflow.md`](.claude/docs/git-workflo
 | `yarn deploy:<環境名>`           | 事前チェック付きデプロイ（develop / staging / production） |
 | `yarn firebase:deploy`           | Firebase 全体をデプロイ（チェックなし・環境で絞り込まない素のコマンド） |
 | `yarn firebase:deploy:functions` | Functions のみデプロイ（全環境ぶんの関数を、今アクティブな環境の env で上書きする。環境ごとに配るなら `yarn deploy:<環境名> --only functions`） |
-| `yarn firebase:deploy:hosting`   | Hosting のみデプロイ（`deploy.sh` を通らないため、ターゲットの絞り込みも `.env.local` の退避もしない） |
+| `yarn firebase:deploy:hosting`   | Hosting のみデプロイ（`deploy.sh` を通らないため、ターゲットの絞り込みも `apps/web/.env.*` の退避もしない） |
 
 > デプロイは `yarn deploy:<環境名>` を推奨。型チェック・テスト・ビルドの事前実行、
 > webframeworks experiment の有効化、workspace 依存の一時削除（Cloud Build 対策）まで自動で行う。

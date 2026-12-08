@@ -21,7 +21,7 @@ description: マルチ環境（develop / staging / production）への Firebase 
 Mobile は EAS 経由（`eas build` + `eas submit`）で、deploy.sh の対象外。
 
 ⚠️ **`yarn firebase:deploy` / `yarn firebase:deploy:functions` / `yarn firebase:deploy:hosting` は `deploy.sh` を通らない。**
-事前チェックも環境ごとの絞り込みもせず、`apps/web/.env.local` の退避もしない。そのため
+事前チェックも環境ごとの絞り込みもせず、`apps/web/.env.*` の退避もしない。そのため
 `firebase.json` に hosting ターゲットが複数ある構成では**全ターゲットに配り**（今アクティブな
 環境のビルドが別の環境のサイトにも出る）、**サーバー秘密が SSR 関数へ同梱される**。
 関数も全環境ぶん（`api` / `staging-api` / `develop-api`）を、今アクティブな環境の env で上書きする。
@@ -29,14 +29,14 @@ Mobile は EAS 経由（`eas build` + `eas submit`）で、deploy.sh の対象�
 
 ## deploy.sh がやること
 
-1. `scripts/use-env.sh <env>` で `.env.local`（ルート + `apps/web/` + `apps/mobile/`）と Firebase プロジェクトを切り替え
+1. `scripts/use-env.sh <env>` で全文コピー（ルートの `.env.local`・`apps/web/.env.development.local`・`apps/mobile/.env.local`）と Firebase プロジェクトを切り替え
    - あわせて `apps/web/.env` を生成する（`WEB_SSR_ENV_KEYS` + `NEXT_PUBLIC_*`）。
      framework-backed hosting では**このファイルの内容が SSR 関数の環境変数**になる。
      SSR で読むサーバー専用の変数を足したら `WEB_SSR_ENV_KEYS` にも追記する
      （→ `.claude/docs/architecture.md`）
 2. `type-check` / `lint` / `test` / `build` の事前チェック（`SKIP_CHECKS=1` を渡したときのみ省略。CI 専用の抜け道で、ローカルでは使わない）
 3. workspace 依存（`@geckou/*`）を package.json から一時削除（Cloud Build が npm registry から取得しようとして失敗するため。終了時に自動復元）
-4. `apps/web/.env.*` を退避（framework-backed hosting はこれらを関数のソースへ同梱するため、全文コピーの `.env.local` が入るとサーバー秘密まで載る。終了時に自動復元。中断で取りこぼしても次回のデプロイで戻す）
+4. `apps/web/.env.*` を退避（framework-backed hosting はこれらを関数のソースへ同梱するため、全文コピーの `.env.development.local` が入るとサーバー秘密まで載る。終了時に自動復元。中断で取りこぼしても次回のデプロイで戻す）
 5. **環境ごとにデプロイ対象を決める**（全環境が 1 つの Firebase プロジェクトに同居するため。
    → `.claude/docs/git-workflow.md`「デプロイ対象は環境ごとに決まる」）
    - `functions` は `apps/functions/function-environments.json` の宣言から、この環境の関数へ展開する。

@@ -11,10 +11,10 @@ set -u
 # 検証するもの（[n] は下のセクション番号）:
 #   [1] apps/web/.env が SSR で読むキーと NEXT_PUBLIC_* を持ち、秘密を持たない
 #   [2] apps/functions/.env が許可リストのキーだけを持ち、秘密を持たない（functions 層のみ）
-#   [3] .env.local は全文コピーされる（ローカル開発と next build はこちらを読む）
+#   [3] .env.local / apps/web/.env.development.local は全文コピーされ、apps/web/.env.local は作らない
 #   [4] 環境を切り替えると、前の環境の値が消えて新しい値が入る
 #   [5] 許可リストのキーが Cloud Functions の予約語に当たらない
-#   [6] デプロイ中は apps/web/.env.local が退避され、終わると戻る
+#   [6] デプロイ中は apps/web/.env.* が退避され、終わると戻る
 #
 # 「ファイルが無いので grep が空振りして緑」を避けるため、内容を見る前に
 # 必ず存在を主張する。層を持たない構成では、その層のセクションごと飛ばす。
@@ -149,6 +149,9 @@ fi
 
 echo "[1] apps/web/.env（framework-backed hosting の SSR 関数が読む）"
 
+# 以前の use-env.sh が書いた apps/web/.env.local が残っている状態から始める（[3] で消えることを見る）
+printf 'FIREBASE_API_KEY=%s\n' "$SECRET_VALUE" >"$WORK/apps/web/.env.local"
+
 if ! run_use_env staging; then
   fail "use-env.sh staging が失敗した" "$(cat "$WORK/use-env.log")"
 else
@@ -173,7 +176,7 @@ if require_file "$WORK/apps/web/.env" "apps/web/.env が生成される"; then
   # deploy.sh はデプロイ中 .env.local を退避するため、その間の next build は
   # .env から NEXT_PUBLIC_* を読む。載っていないとビルド成果物から値が消える
   if grep -qx 'NEXT_PUBLIC_GTM_ID=GTM-STAGING' "$WORK/apps/web/.env"; then
-    pass "apps/web/.env に NEXT_PUBLIC_* が載る（.env.local 退避中のビルド用）"
+    pass "apps/web/.env に NEXT_PUBLIC_* が載る（apps/web/.env.* 退避中のビルド用）"
   else
     fail "apps/web/.env に NEXT_PUBLIC_* が無い（退避中のビルドで値が消える）" \
       "$(cat "$WORK/apps/web/.env")"
@@ -213,9 +216,9 @@ else
 fi
 
 echo ""
-echo "[3] .env.local は全文コピー（ローカル開発と next build が読む）"
+echo "[3] 全文コピー（ローカル開発の next dev が読む）"
 
-for target in .env.local apps/web/.env.local; do
+for target in .env.local apps/web/.env.development.local; do
   if require_file "$WORK/$target" "$target が生成される"; then
     if grep -q "$SECRET_VALUE" "$WORK/$target"; then
       pass "$target は全文（サーバー専用の値も含む）"
@@ -224,6 +227,16 @@ for target in .env.local apps/web/.env.local; do
     fi
   fi
 done
+
+# apps/web/.env.local は Firebase エミュレーターが SSR 関数の環境変数として読む。
+# 全文コピーが入ると FIREBASE_* が予約プレフィックスの検査に当たり、SSR 関数ごと
+# 読み込めなくなる（#415）。以前の版が書いたものも消えていること
+if [ -e "$WORK/apps/web/.env.local" ]; then
+  fail "apps/web/.env.local が残っている（エミュレーターが FIREBASE_* を読んで SSR 関数が失敗する）" \
+    "$(cat "$WORK/apps/web/.env.local")"
+else
+  pass "apps/web/.env.local を作らない（以前の版が書いたものも消す）"
+fi
 
 echo ""
 echo "[4] 環境の切り替え"
@@ -312,7 +325,7 @@ EOF
 fi
 
 echo ""
-echo "[6] デプロイ中は apps/web/.env.local を退避する（関数へ同梱させない）"
+echo "[6] デプロイ中は apps/web/.env.* を退避する（関数へ同梱させない）"
 
 # firebase をスタブに差し替え、deploy.sh が firebase deploy を呼んだ時点の
 # ファイルの状態を記録する。framework-backed hosting は apps/web/.env.* を
@@ -376,11 +389,11 @@ fi
 if [ -s "$DEPLOY_SNAPSHOT" ]; then
   pass "firebase deploy が呼ばれた"
 
-  if grep -qx '.env.local' "$DEPLOY_SNAPSHOT"; then
-    fail "デプロイ中に apps/web/.env.local が残っている（秘密が関数へ同梱される）" \
+  if grep -qx '.env.development.local' "$DEPLOY_SNAPSHOT"; then
+    fail "デプロイ中に apps/web/.env.development.local が残っている（秘密が関数へ同梱される）" \
       "$(cat "$DEPLOY_SNAPSHOT")"
   else
-    pass "デプロイ中は apps/web/.env.local が無い"
+    pass "デプロイ中は apps/web/.env.development.local（全文コピー）が無い"
   fi
 
   if grep -qx '.env' "$DEPLOY_SNAPSHOT"; then
@@ -412,16 +425,16 @@ else
   fail "デプロイ時点の apps/web/.env を読めていない" "$(cat "$WORK/deploy.log" | tail -10)"
 fi
 
-# .env.local 以外の .env.* も同梱されるので、まとめて退避されている必要がある
+# 全文コピー以外の .env.* も同梱されるので、まとめて退避されている必要がある
 if grep -qx '.env.production.local' "$DEPLOY_SNAPSHOT" 2>/dev/null; then
   fail "デプロイ中に apps/web/.env.production.local が残っている（同じ経路で同梱される）" \
     "$(cat "$DEPLOY_SNAPSHOT")"
 else
-  pass "デプロイ中は .env.local 以外の .env.* も退避されている"
+  pass "デプロイ中は全文コピー以外の .env.* も退避されている"
 fi
 
 # 退避したものは必ず戻す。戻らないとローカル開発が壊れる
-for restored in .env.local .env.production.local; do
+for restored in .env.development.local .env.production.local; do
   if [ -f "$WORK/apps/web/$restored" ]; then
     pass "デプロイ後に apps/web/$restored が戻る"
   else
