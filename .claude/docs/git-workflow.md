@@ -130,12 +130,12 @@ develop / staging / production は **1 つの Firebase プロジェクトに同�
 | --- | --- | --- |
 | Hosting | **環境ごとにサイトを分ける**（手動設定。分けるまで develop / staging は hosting を配れない）| 「Hosting のターゲットは環境名に合わせる」 |
 | Functions | **環境別の関数は環境ごとに配る**（`develop-api` / `staging-api` / `api`）。全環境共通の関数は production でだけ配る | 「Functions は環境別と全環境共通に分けて配る」 |
-| Firestore / Storage のルール・インデックス | **環境で分けられない**（全環境で 1 つ）。production のデプロイでだけ配る | 「デプロイ対象は環境ごとに決まる」 |
-| Firestore のデータ・Auth のユーザー | 全環境で共通。develop / staging から本番のデータとユーザーに**触れる** | — |
+| Firestore（データ・ルール・インデックス） | **環境ごとに名前付きデータベースを持つ**（`develop` / `staging` / 本番は `(default)`）。ルールとインデックスは各環境のデプロイがその環境のデータベースへ配る | 「Firestore は環境ごとにデータベースを分ける」 |
+| Storage のルール | **環境で分けられない**（全環境で 1 つ）。production のデプロイでだけ配る | 「デプロイ対象は環境ごとに決まる」 |
+| Storage のファイル・Auth のユーザー | 全環境で共通。develop / staging から本番のファイルとユーザーに**触れる** | — |
 
-> ⚠️ **develop / staging から本番のデータに触れる。** 環境ごとに分けたいデータはコレクションを
-> 分ける（`firestore.rules` のコメント参照）。ルールを本番より先に staging で確かめる仕組みは
-> まだ無い（名前付きデータベースを環境ごとに持つ案を検討中。→ `.claude/docs/questions.md`）。
+> ⚠️ **Storage と Auth は環境で分かれない。** develop / staging から本番のファイルとユーザーに触れる。
+> 環境ごとに分けたいファイルはパスを分ける（`storage.rules` で環境のプレフィックスを切る等）。
 
 ### 環境
 
@@ -333,19 +333,24 @@ DEPLOY_HOSTING_TARGETS='production lp-production' yarn deploy:production
 | ターゲット | develop / staging | production |
 | --- | --- | --- |
 | `functions` | `functions:<環境名>`（環境別の関数のグループ） | `functions:<名前>`（環境別 + 全環境共通の関数を 1 つずつ） |
-| `firestore` / `storage` | **外す**（全環境で 1 つのため） | 配る |
+| `firestore` | `firestore:<環境名>`（その環境の名前付きデータベース） | `firestore`（`(default)`） |
+| `storage` | **外す**（全環境で 1 つのため） | 配る |
 | `hosting` | この環境名の Hosting ターゲットがあれば配る。無ければ**外す** | 配る |
 
 ```
 $ bash scripts/deploy.sh develop      # サイトは分けてある
-[warn] firestore / storage は環境で分けられない（全環境で 1 つ）ため、develop の既定のデプロイ対象から外しました。
+[warn] storage は環境で分けられない（全環境で 1 つ）ため、develop の既定のデプロイ対象から外しました。
 [warn]   production へのデプロイで配られます。この環境から配るなら明示してください:
-[warn]   bash scripts/deploy.sh develop --only firestore,storage
+[warn]   bash scripts/deploy.sh develop --only storage
 ```
 
-外した `firestore` / `storage` は **`--only` で明示すれば配れる**（止めはしない。ただし全環境に
+外した `storage` は **`--only` で明示すれば配れる**（止めはしない。ただし全環境に
 同じものが配られることを警告する）。CI（`.github/workflows/deploy.yml`）も同じ判定を通すため、
-`release/*` への push でルールが自動デプロイされることはない。
+`release/*` への push で Storage のルールが自動デプロイされることはない。
+`--only firestore` は `functions` と同じく**環境のデータベースへ展開する**（staging から本番の
+`(default)` へ配らないため）。`firestore:<ID>` の個別指定は素通しし、自分のデータベースの外なら
+警告する（`firestore:rules` / `firestore:indexes` は firebase CLI が `(default)` へ配る。`firebase.json` の
+`firestore` を配列にしている場合は全データベースへ配る）。
 
 **`hosting` だけは扱いが違う。** 判定の基準は「**`firebase.json` の `hosting` にその環境名の
 ターゲット（`target` / `site`）があるか**」で、`hosting-targets.mjs` が環境名で絞り込める形と
@@ -358,6 +363,52 @@ develop / staging で既定の対象が全て外れた場合、`deploy.sh` は�
 
 判定は `scripts/lib/deploy-targets.mjs` にあり、`scripts/test-deploy-targets.sh` が回帰テストする。
 
+### Firestore は環境ごとにデータベースを分ける
+
+Firestore は環境ごとに**名前付きデータベース**を持つ（Q-007）。データもルールもインデックスも環境で分かれ、
+`.env.<環境名>` にデータベース ID を設定すれば develop / staging から本番のデータには触れない
+（未設定のままだと `(default)` = 本番を使う。下記）。ルールは `release/*` の push で staging のデータベースへ先に
+配られ、production へのマージで本番へ出る。
+
+| 環境 | データベース ID | アプリが読む値（`.env.<環境名>`） |
+| --- | --- | --- |
+| develop | `develop` | `NEXT_PUBLIC_FIRESTORE_DATABASE_ID=develop` / `FIRESTORE_DATABASE_ID=develop` |
+| staging | `staging` | `NEXT_PUBLIC_FIRESTORE_DATABASE_ID=staging` / `FIRESTORE_DATABASE_ID=staging` |
+| production | `(default)` | どちらも空 |
+
+- **ID は環境名で固定。** `deploy.sh` はこの対応（`deploy-targets.mjs` の `firestoreDatabaseFor`）で配る先を
+  決める。アプリの値が食い違う・2 つのキーの片方だけを設定している・2 つの値が違うと
+  `yarn env:<環境名>`（`use-env.sh`）がエラーで止まる。develop / staging で両方とも未設定なら止めずに
+  警告する（`(default)` = 本番のデータを使う。この仕組みを取り込む前の派生のため）
+- **読む場所。** Web のクライアント（`firebase-firestore.ts`）と SSR の firebase-admin（`firebase-admin.ts`）は
+  `NEXT_PUBLIC_FIRESTORE_DATABASE_ID`、Functions（`src/lib/firestore.ts` の `getDb()`）と Mobile
+  （`app.config.ts` の `extra.firestoreDatabaseId`）は `FIRESTORE_DATABASE_ID`。**引数なしの `getFirestore()` は
+  常に `(default)` を返す**ので、Functions では `getDb()` を使う。Mobile の EAS ビルドは `use-env.sh` を通らないので、
+  EAS の環境変数にも `FIRESTORE_DATABASE_ID` を入れる
+- **エミュレーターでは `(default)` を使う。** `firebase.json` の `firestore` は `(default)` を指す 1 つのまま
+  持ち、エミュレーターのルールはそれに対して読み込まれる。配列にしてデータベースを並べると、エミュレーターは
+  「複数のデータベースは未対応」としてルールを読まず、手元で全ての読み書きが通る（firebase-tools 15 の
+  `emulator/controller.js`）。そのため develop / staging へは、`deploy.sh` が `database` だけを差し替えた
+  一時的な設定ファイル（`.firebase-firestore.<ID>.json`）を作って `--config` で配る
+- **データベースは先に作る。** firebase CLI は無いデータベースを location 未指定なら `nam5`（米国）に
+  黙って作り、リージョンは後から変えられない。`deploy.sh` は無いデータベースへは配らずに飛ばし、作り方を出す。
+  `(default)` と同じリージョンで作る:
+
+  ```bash
+  gcloud firestore databases create --database=develop --location=asia-northeast1 --project=<プロジェクト ID>
+  ```
+
+  ```bash
+  gcloud firestore databases create --database=staging --location=asia-northeast1 --project=<プロジェクト ID>
+  ```
+
+- **Storage と Auth は分かれない。** ファイルとユーザーは全環境で共通のまま（「Firebase プロジェクトは 1 つに相乗りさせる」）
+- **`firebase.json` の `firestore` を配列にした派生**（エミュレーターのルールを諦めて、データベースを並べた構成）でも
+  配れる。develop / staging は `firestore:<ID>`、production は `firestore:(default)` に絞って配る（`--only firestore`
+  のままだと firebase CLI が全データベースへ配り、staging のルールを本番の版で上書きするため）
+- **未確認:** 名前付きデータベースでの課金・無料枠の扱いと、実プロジェクトでの `firestore:databases:get` の
+  エラー文言（`deploy.sh` は `NOT_FOUND` / `HTTP Error: 404` / `(404)` を含むかで「無い」と判断し、それ以外の失敗は止める）
+
 ### Functions は環境別と全環境共通に分けて配る
 
 関数は 1 つのプロジェクトに全環境ぶんが並ぶ。**関数ごとに、どちらに属するかを宣言する。**
@@ -367,10 +418,11 @@ develop / staging で既定の対象が全て外れた場合、`deploy.sh` は�
 | **環境別**（`perEnvironment`） | HTTP API（クライアントが環境ごとの URL を叩くもの） | `<環境名>-<名前>`（`staging-api`）で配る | `<名前>`（`api`）で配る |
 | **全環境共通**（`shared`） | Firestore / Storage / Auth のトリガー、スケジュール実行 | 配らない | `<名前>` で配る |
 
-> ⚠️ **イベントで起動する関数（Firestore / Storage / Auth のトリガー）は `shared` に置く。** データは
-> 全環境で 1 つなので、環境別にすると `develop-onUserCreate` / `staging-onUserCreate` / `onUserCreate` の
+> ⚠️ **イベントで起動する関数（Firestore / Storage / Auth のトリガー）は `shared` に置く。** Storage と
+> Auth は全環境で 1 つなので、環境別にすると `develop-onUserCreate` / `staging-onUserCreate` / `onUserCreate` の
 > 3 つが**同じ本番の書き込みで全部発火する**（副作用が 3 回走り、develop / staging のコードが本番データを
-> 処理する）。環境ごとにデータを分ける仕組み（→ `.claude/docs/questions.md` Q-007）ができるまでは、
+> 処理する）。Firestore のトリガーは `database` を指定しなければ `(default)`（本番）だけを見るので、
+> `shared` に置けば本番の書き込みでだけ動く（develop / staging のデータでは発火しない）。
 > 環境別にしてよいのは HTTP のように呼び出し側が環境を選ぶ関数だけ。
 
 宣言は 2 か所にあり、一致していることを `apps/functions/tests/function-environments.test.ts` が検査する。
@@ -430,6 +482,17 @@ production が別のプロジェクトを指していると、`deploy.sh` と `d
 状態が緑のまま続く）。1 つのプロジェクトへ寄せる（データと Auth の移行を伴う）か、
 移行するまで `.templatesyncignore` に `scripts/deploy.sh` / `scripts/lib/deploy-targets.mjs` /
 `.github/workflows/deploy.yml` を足して旧版を持ち続ける。
+
+**Firestore を環境ごとのデータベースへ分ける。** 同期を取り込むと、develop / staging のデプロイは
+`firestore:<環境名>` を配ろうとする。データベースが無いうちは警告して飛ばすだけで、アプリは従来どおり
+`(default)` を使う（`.env.<環境名>` に ID を書くまで）。分けるときは:
+
+1. `develop` / `staging` のデータベースを作る（「Firestore は環境ごとにデータベースを分ける」）
+2. `apps/` のコードを Firestore の ID を読む形にする（テンプレートの `firebase-firestore.ts` /
+   `firebase-admin.ts` / `apps/functions/src/lib/firestore.ts` / Mobile の `firebase.ts`）。Functions で
+   `getFirestore()` を直接呼んでいる箇所は `getDb()` に置き換える
+3. `.env.develop` / `.env.staging`（と CI の `ENV_FILE_STAGING`、EAS の環境変数）に ID を書く
+4. 必要なら本番のデータを staging へ写す（`gcloud firestore export` / `import`。データベース ID を指定する）
 
 **関数の宣言を持ち込む。** 宣言ファイルが無いうちは、develop / staging は関数を配らず、production は
 従来どおり `functions` を全部配る。宣言を足すときは**次の 3 つを同じ PR で**行う。宣言（JSON）だけを

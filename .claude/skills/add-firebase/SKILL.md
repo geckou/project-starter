@@ -44,7 +44,10 @@ yarn format
 ### 2-1. Firebase プロジェクト側の設定
 
 - Firebase コンソールで **Authentication** を有効化し、使うサインイン方法（メール / Google 等）を選ぶ
-- **Firestore** を作成する（ロケーションは後から変えられない。`asia-northeast1` 等を選ぶ）
+- **Firestore** を作成する（ロケーションは後から変えられない。`asia-northeast1` 等を選ぶ）。
+  本番の `(default)` に加えて、`develop` / `staging` の名前付きデータベースを**同じロケーションで**作る
+  （環境ごとにデータとルールを分けるため。→ `.claude/docs/git-workflow.md`「Firestore は環境ごとに
+  データベースを分ける」）
 - **Storage** を使うなら有効化する。使わないなら `firebase.json` の `storage` と
   `storage.rules` を消し、`layers.json` の firebase 層からも該当項目を外す
 - 3環境（develop / staging / production）を分けているなら、それぞれで同じ設定を行う
@@ -55,7 +58,10 @@ yarn format
 
 - `NEXT_PUBLIC_FIREBASE_*` — コンソール > プロジェクトの設定 > 全般 > ウェブアプリ
 - `FIREBASE_SERVICE_ACCOUNT_KEY` — サービスアカウントの秘密鍵（1行の JSON 文字列）
-- ローカルでエミュレーターを使うなら `NEXT_PUBLIC_USE_FIREBASE_EMULATOR=true`
+- `NEXT_PUBLIC_FIRESTORE_DATABASE_ID` / `FIRESTORE_DATABASE_ID` — 環境名と同じ ID（`develop` / `staging`。
+  production は空）。違う値だと `yarn env:<環境名>` が止まる
+- ローカルでエミュレーターを使うなら `NEXT_PUBLIC_USE_FIREBASE_EMULATOR=true`（エミュレーターでは
+  データベース ID を見ずに `(default)` を使う）
 
 入れ終わったら `yarn env:develop` で配布する。
 

@@ -43,12 +43,17 @@ Mobile は EAS 経由（`eas build` + `eas submit`）で、deploy.sh の対象�
      develop / staging は `functions:<環境名>`（`develop-api` / `staging-api`）、production は
      `functions:<名前>`（環境別 + 全環境共通）。**`--only functions` の明示指定も同じく展開する**
      （staging から本番の関数を上書きしないため）
-   - `firestore` / `storage` は環境で分けられないので、production 以外では既定から外す
+   - `firestore` はその環境の名前付きデータベースへ配る（develop / staging は `firestore:<環境名>`、
+     production は `(default)`）。`--only firestore` の明示指定も同じく展開する。データベースが無ければ
+     作らずに飛ばし、作り方を出す（→ `.claude/docs/git-workflow.md`「Firestore は環境ごとにデータベースを分ける」）
+   - `storage` は環境で分けられないので、production 以外では既定から外す
      （`--only` で明示すれば配れる。全環境に配られることを警告する）
    - `firebase.json` の `hosting` に**その環境名のターゲット（`target` / `site`）が無い**場合、
      production 以外では `hosting` も外す（配ると本番のサイトを上書きするため）。
      配る対象が全て外れた環境では、配るものが無いのでエラーで終了する
 6. functions / firestore → storage → framework hosting の順にデプロイ
+   - develop / staging の firestore は、`firebase.json` の `firestore` の `database` だけを差し替えた
+     一時的な設定ファイル（`.firebase-firestore.<ID>.json`）で配る（終了時に消す）
    - hosting は複数同梱だと next build がハングするため、ターゲットごとに個別デプロイする
    - **配る先は環境名と一致する hosting ターゲットだけ**（`firebase.json` に複数ある場合）。
      ターゲット名が環境名と無関係な構成では絞り込めず全部に配るので、
@@ -118,18 +123,19 @@ CI には Secrets として `FIREBASE_SERVICE_ACCOUNT`（サービスアカウ�
 `apps/web/` だけの変更なら hosting だけ、`firestore.rules` だけなら firestore だけがデプロイされる。
 影響範囲を特定できないファイル（ルート設定・`packages/` 等）が含まれる場合は全ターゲットをデプロイする。
 CI も `deploy.sh` と同じ絞り込み（上の 5.）を通すため、**`release/*` / `hotfix/*` の push で配られる関数は
-`functions:staging` だけ**で、本番の関数とルールは `production` へのマージまで変わらない。
+`functions:staging` と staging のデータベースのルール（`firestore:staging`）だけ**で、本番の関数と
+ルールは `production` へのマージまで変わらない。
 
 **デプロイが失敗した回の変更は、次の push では再送されない。** 取りこぼしたときは
 `workflow_dispatch`（Actions タブから手動実行）で全ターゲットをデプロイして回復する。
-この経路でも絞り込みが効く（staging からは staging の関数だけが配られ、ルールは配られない）。
-ルールを配る必要があるなら `production` へのデプロイか、手元からの
-`bash scripts/deploy.sh <環境名> --only firestore,storage` で配る（全環境に効く）。
+この経路でも絞り込みが効く（staging からは staging の関数と staging のデータベースのルールだけが配られる）。
+Storage のルールを配る必要があるなら `production` へのデプロイか、手元からの
+`bash scripts/deploy.sh <環境名> --only storage` で配る（全環境に効く）。
 
 ## ルール
 
 - デプロイ前チェック（型・lint・テスト・ビルド）は deploy.sh が自動実行する。ローカルでスキップしない（`SKIP_CHECKS=1` は CI 専用。CI ではワークフロー側の step が同じチェックを実行済み）
-- Firestore / Storage Rules の変更は本番データに即座に影響するため、production へのデプロイ前に差分を必ず確認する
+- Firestore のルールは staging のデータベースで先に確かめてから production へ出す。Storage のルールは全環境で 1 つで、本番データに即座に影響するため、production へのデプロイ前に差分を必ず確認する
 - ルールを変更したら `yarn test:rules` を実行する（Firestore / Storage の両方を検証する）
 - 本番環境の `.env.production` の値が最新か確認する
 

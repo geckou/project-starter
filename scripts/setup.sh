@@ -47,7 +47,9 @@ elif grep -q "your-project-id" .firebaserc 2>/dev/null; then
     echo "  → 手順: .claude/docs/git-workflow.md「Hosting のターゲットは環境名に合わせる」"
     echo ""
     echo "[note] Functions は環境ごとに配り分けます（develop-api / staging-api / api）。"
-    echo "  firestore / storage のルールは全環境で 1 つで、production のデプロイでだけ配ります。"
+    echo "  Firestore は環境ごとにデータベースを分けます（develop / staging を先に作る）。"
+    echo "  → 手順: .claude/docs/git-workflow.md「Firestore は環境ごとにデータベースを分ける」"
+    echo "  storage のルールは全環境で 1 つで、production のデプロイでだけ配ります。"
   else
     echo "[skip] Project ID は後で .firebaserc の your-project-id を置き換えてください"
   fi

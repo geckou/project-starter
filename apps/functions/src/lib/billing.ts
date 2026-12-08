@@ -1,12 +1,12 @@
 import { createBilling, type Billing } from '@geckou/billing'
 import { getAuth } from 'firebase-admin/auth'
-import { getFirestore } from 'firebase-admin/firestore'
 import { defineSecret } from 'firebase-functions/params'
 
 import {
   onSubscriptionDowngraded,
   onSubscriptionUpgraded,
 } from './entitlement-hooks'
+import { getDb } from './firestore'
 
 /**
  * @geckou/billing の配線。
@@ -70,6 +70,7 @@ const BILLING_ENV_KEYS = [
   'REVENUECAT_WEBHOOK_AUTH',
   'REVENUECAT_ALLOW_SANDBOX',
   'SYNC_SUBSCRIPTION_CLAIMS',
+  'FIRESTORE_DATABASE_ID',
 ] as const
 
 /** キャッシュキーの区切り。値に現れない文字を使う（NUL） */
@@ -124,7 +125,7 @@ export async function getBilling(): Promise<Billing> {
   const revenuecatAuth = REVENUECAT_WEBHOOK_AUTH.value()
 
   cached = createBilling({
-    firestore: getFirestore(),
+    firestore: getDb(),
     auth: getAuth(),
     stripe,
     revenuecat: revenuecatAuth

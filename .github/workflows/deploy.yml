@@ -205,7 +205,8 @@ jobs:
           # deploy.sh と同じ判定（scripts/lib/deploy-targets.mjs）で決める（#358 / #408）。
           #   - functions は環境の関数へ展開する（staging → functions:staging、
           #     production → functions:<名前>…）。本番の関数は production でだけ更新される
-          #   - firestore / storage は production だけが配る
+          #   - firestore は環境のデータベースへ配る（staging → firestore:staging、production → (default)）
+          #   - storage は production だけが配る
           # 結果は FILTERED_TARGETS に置く。コマンド置換で受けると ::warning:: まで
           # 取り込まれてしまい、Actions のアノテーションにならない
           FILTERED_TARGETS=""
