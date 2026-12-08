@@ -293,8 +293,8 @@ Functions エミュレーターはそのうち `.env.local` を**関数の環境
 （Mobile 用の設定・`FIREBASE_SERVICE_ACCOUNT_KEY`）が入るので、予約プレフィックスの検査に当たって
 SSR 関数の読み込みが `Failed to load environment variables from .env.local` で失敗する。
 `.env.development.local` はエミュレーターが読まず、`next dev` は読むので、ローカル開発の挙動は
-変わらない。`next build` / `next start`（本番モード）は読まないので、エミュレーターの SSR も
-デプロイ後と同じく `apps/web/.env` だけで動く。**`apps/web/.env.local` を手で作らないこと**
+変わらない（`next build` / `next start` の本番モードは読まず、`apps/web/.env` を使う）。
+**`apps/web/.env.local` を手で作らないこと**
 （`use-env.sh` は以前の版が作ったものを消す）。
 
 **手で `firebase deploy` を叩くとこの退避は効かない。** `yarn deploy:<環境名>` を使うこと

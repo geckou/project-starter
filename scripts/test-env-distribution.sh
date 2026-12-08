@@ -173,7 +173,7 @@ if require_file "$WORK/apps/web/.env" "apps/web/.env が生成される"; then
     pass "apps/web/.env に秘密が載らない"
   fi
 
-  # deploy.sh はデプロイ中 .env.local を退避するため、その間の next build は
+  # deploy.sh はデプロイ中 apps/web/.env.* を退避するため、その間の next build は
   # .env から NEXT_PUBLIC_* を読む。載っていないとビルド成果物から値が消える
   if grep -qx 'NEXT_PUBLIC_GTM_ID=GTM-STAGING' "$WORK/apps/web/.env"; then
     pass "apps/web/.env に NEXT_PUBLIC_* が載る（apps/web/.env.* 退避中のビルド用）"
@@ -329,7 +329,7 @@ echo "[6] デプロイ中は apps/web/.env.* を退避する（関数へ同梱�
 
 # firebase をスタブに差し替え、deploy.sh が firebase deploy を呼んだ時点の
 # ファイルの状態を記録する。framework-backed hosting は apps/web/.env.* を
-# 関数のソースへ同梱するため、その瞬間に .env.local が在ってはいけない（#329）
+# 関数のソースへ同梱するため、その瞬間に全文コピーが在ってはいけない（#329）
 cat >"$WORK/bin/firebase" <<'STUB'
 #!/bin/sh
 # deploy のときだけ、その時点の apps/web/ の状態を記録する。
@@ -351,7 +351,7 @@ DEPLOY_ENV_CONTENT="$WORK/deploy-env-content.txt"
 : >"$DEPLOY_ENV_CONTENT"
 export DEPLOY_SNAPSHOT DEPLOY_ENV_CONTENT
 
-# 退避をすり抜ける経路が無いか見るため、.env.local 以外も置いておく
+# 退避をすり抜ける経路が無いか見るため、全文コピー以外も置いておく
 printf 'LEAK_CHECK=%s\n' "$SECRET_VALUE" >"$WORK/apps/web/.env.production.local"
 
 # 事前チェック（type-check / lint / test / build）は node_modules が要るので飛ばす。

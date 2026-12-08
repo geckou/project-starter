@@ -187,8 +187,8 @@ fi
 # FIREBASE_ で始まるキー（Mobile 用の設定・FIREBASE_SERVICE_ACCOUNT_KEY）が入っており、
 # 予約プレフィックスの検査に当たって SSR 関数の読み込みごと失敗する。
 # .env.development.local はエミュレーターが読まない名前で、next dev は .env.local と
-# 同じく読むので、ローカル開発の挙動は変わらない。next build / next start（本番モード）は
-# 読まず、apps/web/.env だけを使う。デプロイ後の SSR と同じ条件になる
+# 同じく読むので、ローカル開発の挙動は変わらない（next build / next start の本番モードは
+# 読まず、apps/web/.env を使う）
 cp ".env.${ENV}" .env.local
 cp ".env.${ENV}" apps/web/.env.development.local
 
