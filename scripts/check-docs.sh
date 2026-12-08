@@ -29,6 +29,8 @@ apps/web/.env.development.local
 apps/web/.env.production.local
 apps/web/.env.local
 apps/web/.env.production
+apps/web/src/middleware.ts
+apps/web/tests/middleware.test.ts
 .claude/docs/roadmap-archive.md
 packages/shared/dist/
 '
