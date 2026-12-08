@@ -252,13 +252,15 @@ firebase-tools 15 の `lib/frameworks/index.js` と `lib/functions/env.js` を�
 
 | 届き方 | 対象のファイル | 効くところ |
 | --- | --- | --- |
-| ビルドに埋め込まれる | Next.js の規約どおり（`.env.production.local` → `.env.local` → `.env.production` → `.env`）。ローカルでは `use-env.sh` の全文コピー（`.env.production.local`）も読む。デプロイ中は退避されるので `.env` | `NEXT_PUBLIC_*` |
+| ビルドに埋め込まれる | Next.js の規約どおり（`.env.production.local` → `.env.local` → `.env.production` → `.env`）。手元の `next build` / `next start` は `use-env.sh` の全文コピー（`.env.production.local`）も読む。`deploy.sh` の中（事前チェック・デプロイ）は退避済みなので `.env` | `NEXT_PUBLIC_*` |
 | **関数の環境変数**になる | `.env` / `.env.<Firebase プロジェクト ID>` / `.env.<.firebaserc のエイリアス>` | SSR・middleware |
 | ファイルとして同梱され、実行時に Next が読む | `apps/web/.env.*` 全部（`deploy.sh` は `.env.*` を退避して同梱を防ぐ） | SSR・middleware |
 
 **`next build` はローカルで走り、しかも 2 回走る。** `yarn deploy:<環境名>` の事前チェックで
-1 回、`firebase deploy` の中でアダプタがもう 1 回（`apps/web/.env.*` は退避済み）。
-関数へ配られるのは**後者**なので、
+1 回、`firebase deploy` の中でアダプタがもう 1 回。`deploy.sh` は**事前チェックの前に**
+`apps/web/.env.*` を退避するので、2 回とも同じ env（`apps/web/.env`）でビルドする。
+全文コピーが在るまま事前チェックを走らせると、`WEB_SSR_ENV_KEYS` に載せ忘れた値が要るページでも
+事前チェックが通り、デプロイ後に初めて欠ける。関数へ配られるのは**後者**なので、
 `NEXT_PUBLIC_*` は `apps/web/.env` から読ませる。Cloud Build 側でビルドし直すわけではない。
 
 > アダプタは 2 回目のビルドが非ゼロ終了しても reject しない（`frameworks/next/index.js` の
@@ -279,7 +281,7 @@ firebase-tools 15 の `lib/frameworks/index.js` と `lib/functions/env.js` を�
 
 **`apps/web/.env.*` はデプロイ中だけ退避する。** `apps/web/.env.development.local` / `.env.production.local` は `.env.<環境名>` の
 全文コピーなので、そのまま同梱されると `FIREBASE_SERVICE_ACCOUNT_KEY` のようなサーバー秘密まで
-関数のソースに入る。`deploy.sh` は `firebase deploy` に入る直前に `apps/web/.env.*` を全部退避し、終了時に戻す
+関数のソースに入る。`deploy.sh` は事前チェック（`next build` を含む）の前に `apps/web/.env.*` を全部退避し、終了時に戻す
 （全文コピーだけでなく、手で置いた `.env.test.local` 等も同梱されるため）。
 そのあいだに必要な値は `apps/web/.env` が持つ:
 

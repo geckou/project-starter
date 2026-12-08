@@ -34,9 +34,9 @@ Mobile は EAS 経由（`eas build` + `eas submit`）で、deploy.sh の対象�
      framework-backed hosting では**このファイルの内容が SSR 関数の環境変数**になる。
      SSR で読むサーバー専用の変数を足したら `WEB_SSR_ENV_KEYS` にも追記する
      （→ `.claude/docs/architecture.md`）
-2. `type-check` / `lint` / `test` / `build` の事前チェック（`SKIP_CHECKS=1` を渡したときのみ省略。CI 専用の抜け道で、ローカルでは使わない）
-3. workspace 依存（`@geckou/*`）を package.json から一時削除（Cloud Build が npm registry から取得しようとして失敗するため。終了時に自動復元）
-4. `apps/web/.env.*` を退避（framework-backed hosting はこれらを関数のソースへ同梱するため、全文コピー（`.env.development.local` / `.env.production.local`）が入るとサーバー秘密まで載る。終了時に自動復元。中断で取りこぼしても次回のデプロイで戻す）
+2. `apps/web/.env.*` を退避（framework-backed hosting はこれらを関数のソースへ同梱するため、全文コピー（`.env.development.local` / `.env.production.local`）が入るとサーバー秘密まで載る。事前チェックのビルドをデプロイ時のビルドと同じ env で走らせるため、チェックより前に行う。そのため事前チェックのあいだも全文コピーは無く、並行して動かしている `next dev` は読めない。終了時に自動復元。中断で取りこぼしても次回のデプロイで戻す）
+3. `type-check` / `lint` / `test` / `build` の事前チェック（`SKIP_CHECKS=1` を渡したときのみ省略。CI 専用の抜け道で、ローカルでは使わない）
+4. workspace 依存（`@geckou/*`）を package.json から一時削除（Cloud Build が npm registry から取得しようとして失敗するため。終了時に自動復元）
 5. **環境ごとにデプロイ対象を決める**（全環境が 1 つの Firebase プロジェクトに同居するため。
    → `.claude/docs/git-workflow.md`「デプロイ対象は環境ごとに決まる」）
    - `functions` は `apps/functions/function-environments.json` の宣言から、この環境の関数へ展開する。

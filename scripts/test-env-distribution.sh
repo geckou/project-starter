@@ -15,6 +15,7 @@ set -u
 #   [4] 環境を切り替えると、前の環境の値が消えて新しい値が入る
 #   [5] 許可リストのキーが Cloud Functions の予約語に当たらない
 #   [6] デプロイ中は apps/web/.env.* が退避され、終わると戻る
+#   [7] デプロイ前チェックの next build も、退避した状態で走る
 #
 # 「ファイルが無いので grep が空振りして緑」を避けるため、内容を見る前に
 # 必ず存在を主張する。層を持たない構成では、その層のセクションごと飛ばす。
@@ -448,6 +449,92 @@ if [ -d "$WORK/.deploy-env-stash" ]; then
   fail "退避ディレクトリが残っている" "$(ls -a "$WORK/.deploy-env-stash")"
 else
   pass "退避ディレクトリを残さない"
+fi
+
+echo ""
+echo "[7] デプロイ前チェックのビルドも退避した状態で走る"
+
+# 事前チェックのビルドが全文コピー（.env.production.local）を読むと、firebase deploy の
+# 中のビルド（apps/web/.env だけを読む）と結果が食い違い、WEB_SSR_ENV_KEYS の
+# 載せ忘れを事前チェックで拾えない。yarn をスタブにして、yarn build が呼ばれた時点の
+# apps/web/ を記録する（type-check / lint / test は何もしない）
+BUILD_SNAPSHOT="$WORK/build-snapshot.txt"
+: >"$BUILD_SNAPSHOT"
+export BUILD_SNAPSHOT
+
+cat >"$WORK/bin/yarn" <<'STUB'
+#!/bin/sh
+case "$1" in
+  build) ls -a apps/web 2>/dev/null | grep -E '^[.]env' >>"$BUILD_SNAPSHOT" ;;
+esac
+exit 0
+STUB
+chmod +x "$WORK/bin/yarn"
+
+if (cd "$WORK" && PATH="$WORK/bin:$PATH" \
+  bash scripts/deploy.sh staging --only hosting >"$WORK/deploy-checks.log" 2>&1); then
+  pass "事前チェック込みの deploy.sh が通る（yarn と firebase はスタブ）"
+else
+  fail "事前チェック込みの deploy.sh が失敗した" "$(tail -20 "$WORK/deploy-checks.log")"
+fi
+
+if [ ! -s "$BUILD_SNAPSHOT" ]; then
+  fail "事前チェックの yarn build が呼ばれていない（検証が素通りしている）" \
+    "$(tail -20 "$WORK/deploy-checks.log")"
+elif grep -qxE '[.]env[.].+' "$BUILD_SNAPSHOT"; then
+  fail "事前チェックのビルド中に apps/web/.env.* が残っている（デプロイ時のビルドと env が食い違う）" \
+    "$(cat "$BUILD_SNAPSHOT")"
+else
+  pass "事前チェックのビルド中は apps/web/.env だけが在る"
+fi
+
+for restored in .env.development.local .env.production.local; do
+  if [ -f "$WORK/apps/web/$restored" ]; then
+    pass "事前チェック込みのデプロイ後も apps/web/$restored が戻る"
+  else
+    fail "apps/web/$restored が戻っていない（ローカル開発が壊れる）" "$(ls -a "$WORK/apps/web")"
+  fi
+done
+
+# 事前チェックが失敗したときも退避を戻す。workspace 依存のバックアップはまだ作られて
+# いないので、呼び出し元のシェルにある同名の変数（BACKUP_DIR）を消してはいけない
+cat >"$WORK/bin/yarn" <<'STUB'
+#!/bin/sh
+case "$1" in
+  build) exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "$WORK/bin/yarn"
+
+UNRELATED_DIR="$WORK/unrelated-dir"
+mkdir -p "$UNRELATED_DIR"
+cp "$WORK/apps/web/package.json" "$WORK/web-package-before.json"
+
+if (cd "$WORK" && PATH="$WORK/bin:$PATH" BACKUP_DIR="$UNRELATED_DIR" \
+  bash scripts/deploy.sh staging --only hosting >"$WORK/deploy-fail.log" 2>&1); then
+  fail "事前チェックの build が失敗しても deploy.sh が成功扱いになった" "$(tail -20 "$WORK/deploy-fail.log")"
+else
+  pass "事前チェックの build が失敗すると deploy.sh も失敗する"
+fi
+
+if [ -f "$WORK/apps/web/.env.production.local" ] && [ ! -d "$WORK/.deploy-env-stash" ]; then
+  pass "事前チェックが失敗しても apps/web/.env.* を戻し、退避ディレクトリを残さない"
+else
+  fail "事前チェックの失敗後に退避が戻っていない" "$(ls -a "$WORK/apps/web" "$WORK/.deploy-env-stash" 2>&1)"
+fi
+
+if [ -d "$UNRELATED_DIR" ]; then
+  pass "事前チェックの失敗時に、呼び出し元の BACKUP_DIR を消さない"
+else
+  fail "事前チェックの失敗時に、呼び出し元の BACKUP_DIR が消えた"
+fi
+
+if cmp -s "$WORK/apps/web/package.json" "$WORK/web-package-before.json"; then
+  pass "事前チェックの失敗時に apps/web/package.json を変えない"
+else
+  fail "事前チェックの失敗時に apps/web/package.json が変わった" \
+    "$(diff "$WORK/web-package-before.json" "$WORK/apps/web/package.json")"
 fi
 
 summarize

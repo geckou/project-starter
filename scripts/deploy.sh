@@ -193,47 +193,6 @@ restore_stashed_env
 bash scripts/use-env.sh "${ENV}"
 echo ""
 
-# デプロイ前チェック。
-# CI では同じチェックをワークフロー側で実行済みなので SKIP_CHECKS=1 で省略する。
-# ローカル実行では既定で走る（環境変数を明示的に立てない限りスキップされない）
-if [ "${SKIP_CHECKS:-0}" = "1" ]; then
-  echo "[skip] SKIP_CHECKS=1 のためデプロイ前チェックを省略します（CI で実行済み）"
-  echo ""
-else
-  echo "[check] 型チェック..."
-  yarn type-check
-
-  echo "[check] Lint..."
-  yarn lint
-
-  echo "[check] テスト..."
-  yarn test
-
-  echo "[check] ビルド..."
-  yarn build
-
-  echo ""
-fi
-
-# workspace 依存を一時削除（Cloud Build が npm registry から取得しようとするのを防ぐ）
-# git checkout での復元はユーザーの未コミット変更ごと破棄してしまうため、
-# バックアップコピーからの復元方式にする。
-# 対象は層構成によって変わるため、ここを唯一の一覧にする（layers.json 参照）
-WORKSPACE_PACKAGE_JSONS=(apps/web/package.json)
-# layer:functions:start
-WORKSPACE_PACKAGE_JSONS+=(apps/functions/package.json)
-# layer:functions:end
-
-backup_path() {
-  printf '%s/%s' "${BACKUP_DIR}" "$(printf '%s' "$1" | tr '/' '_')"
-}
-
-BACKUP_DIR=$(mktemp -d)
-
-for workspace_package in "${WORKSPACE_PACKAGE_JSONS[@]}"; do
-  cp "${workspace_package}" "$(backup_path "${workspace_package}")"
-done
-
 # デプロイ中だけ退避する env ファイル。
 #
 # framework-backed hosting は **apps/web/.env.* を丸ごと**関数のソースへ同梱する
@@ -304,6 +263,10 @@ stash_local_env() {
 # 復元は 1 回だけ行う。INT / TERM でハンドラが走ったあと EXIT でも呼ばれるため
 CLEANUP_DONE=false
 
+# workspace 依存のバックアップ先。事前チェックのあとに作る。ここで空にしておかないと、
+# 呼び出し元のシェルに同名の変数があったとき、チェックの失敗時の後片付けがそれを消す
+BACKUP_DIR=""
+
 cleanup_deploy_state() {
   if [ "${CLEANUP_DONE}" = true ]; then
     return 0
@@ -322,13 +285,17 @@ cleanup_deploy_state() {
   done
   rmdir "${DEPLOY_STASH_DIR}" 2>/dev/null || true
 
-  echo "[cleanup] workspace 依存を復元中..."
-  local workspace_package
-  for workspace_package in "${WORKSPACE_PACKAGE_JSONS[@]}"; do
-    cp "$(backup_path "${workspace_package}")" "${workspace_package}" || true
-  done
+  # workspace 依存の一時削除はデプロイ前チェックのあとに始まる。それより前に
+  # 終わった（チェックの失敗・中断）ときは、戻すバックアップがまだ無い
+  if [ -n "${BACKUP_DIR:-}" ]; then
+    echo "[cleanup] workspace 依存を復元中..."
+    local workspace_package
+    for workspace_package in "${WORKSPACE_PACKAGE_JSONS[@]}"; do
+      cp "$(backup_path "${workspace_package}")" "${workspace_package}" || true
+    done
 
-  rm -rf "${BACKUP_DIR}"
+    rm -rf "${BACKUP_DIR}"
+  fi
 }
 
 # EXIT だけでは足りない。**本物の Ctrl-C** はフォアグラウンドのプロセスグループ全体に
@@ -341,6 +308,57 @@ trap cleanup_deploy_state EXIT
 trap 'cleanup_deploy_state; exit 130' INT
 trap 'cleanup_deploy_state; exit 143' TERM
 trap 'cleanup_deploy_state; exit 129' HUP
+
+# apps/web/.env.* の退避は、デプロイ前チェックより前に行う。
+# 全文コピー（.env.production.local）が在るまま事前チェックの next build を走らせると、
+# 事前チェックのビルドは全キーを読み、firebase deploy の中のビルドは apps/web/.env しか
+# 読まない。WEB_SSR_ENV_KEYS に載せ忘れた値がビルド時に要るページでも、事前チェックが
+# 通ってしまい、デプロイ後に初めて undefined になる。同じ env で 2 回ビルドさせる。
+# そのぶん事前チェックのあいだ（数分）も全文コピーは無い。並行して動かしている next dev は
+# 終了後に戻るまで全文コピーを読めない
+stash_local_env
+echo ""
+
+# デプロイ前チェック。
+# CI では同じチェックをワークフロー側で実行済みなので SKIP_CHECKS=1 で省略する。
+# ローカル実行では既定で走る（環境変数を明示的に立てない限りスキップされない）
+if [ "${SKIP_CHECKS:-0}" = "1" ]; then
+  echo "[skip] SKIP_CHECKS=1 のためデプロイ前チェックを省略します（CI で実行済み）"
+  echo ""
+else
+  echo "[check] 型チェック..."
+  yarn type-check
+
+  echo "[check] Lint..."
+  yarn lint
+
+  echo "[check] テスト..."
+  yarn test
+
+  echo "[check] ビルド..."
+  yarn build
+
+  echo ""
+fi
+
+# workspace 依存を一時削除（Cloud Build が npm registry から取得しようとするのを防ぐ）
+# git checkout での復元はユーザーの未コミット変更ごと破棄してしまうため、
+# バックアップコピーからの復元方式にする。
+# 対象は層構成によって変わるため、ここを唯一の一覧にする（layers.json 参照）
+WORKSPACE_PACKAGE_JSONS=(apps/web/package.json)
+# layer:functions:start
+WORKSPACE_PACKAGE_JSONS+=(apps/functions/package.json)
+# layer:functions:end
+
+backup_path() {
+  printf '%s/%s' "${BACKUP_DIR}" "$(printf '%s' "$1" | tr '/' '_')"
+}
+
+BACKUP_DIR=$(mktemp -d)
+
+for workspace_package in "${WORKSPACE_PACKAGE_JSONS[@]}"; do
+  cp "${workspace_package}" "$(backup_path "${workspace_package}")"
+done
 
 echo "[predeploy] workspace 依存を一時削除..."
 # 削除するのは「このリポジトリのワークスペース」だけ。スコープ前置き（@geckou/）で
@@ -369,8 +387,6 @@ node -e "
       process.exit(1);
     });
 " "${WORKSPACE_PACKAGE_JSONS[@]}"
-
-stash_local_env
 
 echo "[deploy] Firebase にデプロイ中..."
 

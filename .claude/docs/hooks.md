@@ -152,7 +152,7 @@ macOS の手元でだけ壊れる。
 - 環境を切り替えると前の値が消え、新しい値が入ること
 - **全文コピーが `apps/web/.env.development.local` / `.env.production.local` に行き、`apps/web/.env.local` を作らないこと**
   （Firebase エミュレーターが SSR 関数の環境変数として読み、`FIREBASE_*` で失敗するため。#415）
-- **デプロイ中に `apps/web/.env.*` が退避され、終了後に戻ること**
+- **デプロイ中（事前チェックのビルドを含む）に `apps/web/.env.*` が退避され、終了後に戻ること**
   （`firebase` をスタブに差し替えて `deploy.sh` を実際に流し、`firebase deploy` が
   呼ばれた時点のファイルの状態を記録して検証する）
 - **許可リストのキーが Cloud Functions の予約語に当たらないこと**
