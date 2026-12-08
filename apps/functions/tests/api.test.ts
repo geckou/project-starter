@@ -164,7 +164,9 @@ describe('api', () => {
       createApi('staging')
 
       const secretNames = (
-        onRequestOptions.at(-1)?.secrets as { name: string }[]
+        onRequestOptions[onRequestOptions.length - 1]?.secrets as {
+          name: string
+        }[]
       ).map((secret) => secret.name)
 
       expect(secretNames).toEqual([

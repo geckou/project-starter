@@ -409,7 +409,7 @@ export const staging = { api: createApi('staging') } // staging-api
   配られるので、配信済みのクライアントが持つ URL は壊れない
 - **Secret Manager のシークレットは名前で環境を分ける。** 同じ名前の `defineSecret` は全環境の関数に
   同じ値がマウントされるため、環境別の関数は環境ごとに別名のシークレットを宣言する（課金は
-  `STRIPE_SECRET_KEY_STAGING` など。→ `.claude/docs/billing.md` 1-2）。`index.ts` のグループは
+  `STRIPE_SECRET_KEY_STAGING` など）。`index.ts` のグループは
   `createApi(<環境名>)` で環境ごとに別のインスタンスを作り、production の `api` を使い回さない
 - **`--force` の削除は `--only` の範囲に閉じる。** `functions:staging` で配れば、消えるのは staging の
   グループから外した関数だけ（firebase-tools の `deploy/functions/delete.js` がフィルタで絞る）。
