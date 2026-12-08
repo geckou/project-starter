@@ -26,6 +26,7 @@ apps/functions/.secret.local
 apps/mobile/.env.local
 apps/web/.env
 apps/web/.env.development.local
+apps/web/.env.production.local
 apps/web/.env.local
 apps/web/.env.production
 .claude/docs/roadmap-archive.md

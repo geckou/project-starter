@@ -622,9 +622,13 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 - **「version を上げた = モバイルを出す」に揃えている。** iOS は審査済みの version への
   追加アップロードを拒否するため、version を上げずに自動で作ると失敗する。Web だけの
   リリースでは version を触らなければ何も起きない
-- **version は評価せず、行を文字列で比べる。** push の直前のコミットと今回とで、
-  `app.config.ts`（`.js`）の最初の `version: '…'` の行が違えば提出する。`version` は文字列リテラルで
-  書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）
+- **version は評価せず、文字列として値を取り出して比べる。** push の直前のコミットと今回とで、
+  `app.config.ts`（`.js`）の最初の `version: '…'` の値が違えば提出する（引用符や空白だけの違いでは
+  提出しない）。1 行で書いた `module.exports = { expo: { version: '…' } }` でも拾う。コメント
+  （行末の `//`、`/* … */`、`*` で始まる行）は先に落とす。`version` は文字列リテラルで
+  書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）。
+  `expo.version` より前に `version:` というキーを持つ別のオブジェクト（プラグインの設定等）を
+  置くと、そちらを拾うので避ける
 - **buildNumber / versionCode は手で管理しない。** `eas.json` の `appVersionSource: remote` と
   `production.autoIncrement` で EAS 側が増やす
 - **ビルドの完了は待たない**（`--no-wait`）。ワークフローは投入した時点で成功になる。
