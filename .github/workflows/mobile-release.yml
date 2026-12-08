@@ -152,10 +152,15 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
           APP_CONFIG: ${{ steps.config.outputs.path }}
         run: |
-          # 最初に現れる `version: '…'` の行（前後の空白は無視）。無ければ空
+          # 最初に現れる `version: '…'` の値。無ければ空。
+          # 行頭に限らない（`module.exports = { expo: { version: '1.0.0' } }` のように
+          # 1 行で書いた .js でも拾う。#410）。runtimeVersion 等の別のキーに当たらないよう、
+          # 直前が識別子の文字でないものだけを見る。// や /* で始まるコメント行は飛ばす
           version_line() {
-            { grep -m1 -E "^[[:space:]]*version:[[:space:]]*['\"]" || true; } |
-              sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'
+            { grep -vE '^[[:space:]]*(//|/[*]|[*])' || true; } |
+              { grep -oE "(^|[^A-Za-z0-9_\$])['\"]?version['\"]?[[:space:]]*:[[:space:]]*['\"][^'\"]*['\"]" || true; } |
+              head -n 1 |
+              sed -E "s/.*:[[:space:]]*['\"]([^'\"]*)['\"]\$/\1/"
           }
 
           BASE=""
@@ -199,7 +204,7 @@ jobs:
           echo "今回: ${NEW:-（なし）}"
 
           if [ -z "$NEW" ]; then
-            echo "::warning::${APP_CONFIG} に version の行が見つかりません（version: '1.0.0' の形で書かれている前提です）。提出をスキップします"
+            echo "::warning::${APP_CONFIG} に version が見つかりません（version: '1.0.0' の形で文字列リテラルで書かれている前提です）。提出をスキップします"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           elif [ "$OLD" = "$NEW" ]; then
             echo "version は変わっていないため、提出をスキップします"
