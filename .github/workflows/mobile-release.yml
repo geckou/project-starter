@@ -4,7 +4,7 @@ name: Mobile Release
 # mobile 層のワークフロー（layers.json の mobile 層に登録してあり、層を外すと消える）。
 #
 # **「version を上げた = モバイルを出す」に揃えている。** production への push のうち、
-# apps/mobile/app.config.ts の `version` が変わったものだけで起動する。iOS は審査済みの
+# apps/mobile/app.config.ts（または app.config.js）の `version` が変わったものだけで起動する。iOS は審査済みの
 # version への追加アップロードを拒否するため、version を上げずに自動で作ると失敗する。
 # buildNumber / versionCode は EAS 側で増える（eas.json の appVersionSource: remote と
 # autoIncrement）。
@@ -20,8 +20,13 @@ on:
       - production
     # version が書いてあるファイルが変わった push だけを見る（version の行が実際に
     # 変わったかは下の Detect version change で判定する）
+    #
+    # Expo の設定ファイルは .ts と .js のどちらもありうる（移植したプロジェクトは .js が多い）。
+    # このファイルは Template Sync の対象で派生側の書き換えが同期のたびに戻るため、
+    # 両方を書いておき、実際に読むファイルは下の Resolve app config で選ぶ（#410）
     paths:
       - 'apps/mobile/app.config.ts'
+      - 'apps/mobile/app.config.js'
   # version を変えずに出し直したいとき（失敗した回のやり直し、片方のプラットフォームだけ
   # 出したいとき）の手動実行。version の比較はしない
   workflow_dispatch:
@@ -52,7 +57,6 @@ env:
   # eas-cli はリポジトリの依存に入れていない（→ /add-mobile）。メジャー更新で
   # コマンドの挙動が変わっても本番の提出が突然壊れないよう、メジャーを固定する
   EAS_CLI_VERSION: '27'
-  APP_CONFIG: apps/mobile/app.config.ts
 
 # GITHUB_TOKEN はチェックアウトに必要な読み取りだけに絞る（deploy.yml と同じ）
 permissions:
@@ -111,7 +115,31 @@ jobs:
           # push の直前のコミットを特定できなかったときに HEAD^ と比べられるようにする
           fetch-depth: 2
 
-      # app.config.ts を評価せず、version の行を文字列で比べる。評価するには依存の
+      # version を読む設定ファイルを決める。どちらも無い・両方ある状態は黙って
+      # 何もしない（ストアに出したつもりで出ていない）のを避けるため、ジョブを失敗させる
+      - name: Resolve app config
+        id: config
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          found=()
+          for candidate in apps/mobile/app.config.ts apps/mobile/app.config.js; do
+            if [ -f "$candidate" ]; then found+=("$candidate"); fi
+          done
+
+          if [ ${#found[@]} -eq 0 ]; then
+            echo "::error::apps/mobile/app.config.ts も app.config.js も見つかりません。version を読めないため、ビルドと提出ができません（.claude/docs/git-workflow.md「ストア配信の自動化」）"
+            exit 1
+          fi
+
+          if [ ${#found[@]} -gt 1 ]; then
+            echo "::error::apps/mobile/app.config.ts と app.config.js が両方あります。どちらの version を見るか決められないため、使わない方を削除してください"
+            exit 1
+          fi
+
+          echo "設定ファイル: ${found[0]}"
+          echo "path=${found[0]}" >> "$GITHUB_OUTPUT"
+
+      # app.config.ts / .js を評価せず、version の行を文字列で比べる。評価するには依存の
       # インストールが要り、環境変数の有無でも結果が変わりうるため。
       #
       # 比べる相手は **この push の直前のコミット**（github.event.before）。HEAD^ ではない。
@@ -122,6 +150,7 @@ jobs:
         if: steps.gate.outputs.run == 'true' && github.event_name == 'push'
         env:
           BEFORE_SHA: ${{ github.event.before }}
+          APP_CONFIG: ${{ steps.config.outputs.path }}
         run: |
           # 最初に現れる `version: '…'` の行（前後の空白は無視）。無ければ空
           version_line() {
@@ -152,7 +181,8 @@ jobs:
             exit 0
           fi
 
-          # 直前のコミットにファイルが無い場合（mobile を足した最初の push）は空になる
+          # 直前のコミットにファイルが無い場合（mobile を足した最初の push、.ts ⇄ .js の
+          # 付け替え）は空になり、version が変わったものとして扱う
           OLD=$(git show "${BASE}:${APP_CONFIG}" 2>/dev/null | version_line || true)
           NEW=$(version_line < "$APP_CONFIG")
 
@@ -177,7 +207,7 @@ jobs:
           node-version-file: '.nvmrc'
           cache: 'yarn'
 
-      # eas-cli は app.config.ts を手元で評価する（expo パッケージが要る）
+      # eas-cli は app.config.ts / .js を手元で評価する（expo パッケージが要る）
       - name: Install dependencies
         if: steps.gate.outputs.run == 'true' && steps.version.outputs.changed != 'false'
         run: yarn install --frozen-lockfile
