@@ -72,6 +72,24 @@
 
 <!-- layer:billing:end -->
 
+### Q-009 `next/font/google` でビルドが落ちる件（#411）を、Next.js 16 への更新で直すか
+
+- 発生: 2026-12-08 / #411・#412 の対応中
+- 種別: 依存パッケージのメジャーアップデート
+- 状況: Next.js 15 の `next/font/google` は、Google Fonts が拡張子の無いフォント URL を返すと
+  `TypeError: Cannot read properties of null (reading '1')` でビルドごと落ちる（派生の報告では GitHub Actions 上で毎回再現）。
+  報告によると Next 16 では修正済みで、15 系へのバックポートは無い（このセッションでは未確認）。
+  メジャー更新なので `middleware.ts` → `proxy.ts` などの移行と、Firebase Hosting の frameworks 統合が
+  Next 16 を扱えるかの確認が要る
+- 選択肢:
+  - A) `apps/web` を Next.js 16 に上げる（#412）（推奨）— 根本対応。破壊的変更への追従と、
+    frameworksBackend でのビルド・デプロイの確認（エミュレーター / staging）が要る。派生へ上げ方の手順を書く
+  - B) 15 系のまま、`postinstall` で該当の 1 行を書き換えるスクリプトを配る — 依存は増えないが
+    `node_modules` の改変を抱え続け、Next の更新で行が変わると黙って効かなくなる
+  - C) A を進めるあいだだけ B を入れ、A の完了時に外す
+- ブロック: #411・#412
+- 進めた範囲: なし（依存のメジャーアップデートのため保留）
+
 ---
 
 ## 回答済み
