@@ -604,6 +604,11 @@ gcloud services enable cloudfunctions.googleapis.com \
 代わりに `.github/workflows/mobile-release.yml` が、**`apps/mobile/app.config.ts` の `version` を
 上げた変更が `production` に入ったとき**に EAS でビルドし、ストアへ提出する。
 
+設定ファイルは `app.config.js` でもよい（Expo はどちらも受け付け、移植したプロジェクトは `.js` が多い）。
+ワークフローは両方を起動条件に持ち、実在する方を読む。**両方ある・どちらも無いときはジョブを失敗させる**
+（黙ってスキップすると、ストアに出したつもりで出ていない状態に気付けないため。#410）。
+`mobile-release.yml` は Template Sync の対象なので、派生側で `.js` 向けに書き換えないこと（同期で戻る）。
+
 ```
 eas build --profile production --platform <ios|android|all> --auto-submit --no-wait
 ```
@@ -617,9 +622,13 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 - **「version を上げた = モバイルを出す」に揃えている。** iOS は審査済みの version への
   追加アップロードを拒否するため、version を上げずに自動で作ると失敗する。Web だけの
   リリースでは version を触らなければ何も起きない
-- **version は評価せず、行を文字列で比べる。** push の直前のコミットと今回とで、
-  `app.config.ts` の最初の `version: '…'` の行が違えば提出する。`version` は文字列リテラルで
-  書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）
+- **version は評価せず、文字列として値を取り出して比べる。** push の直前のコミットと今回とで、
+  `app.config.ts`（`.js`）の最初の `version: '…'` の値が違えば提出する（引用符や空白だけの違いでは
+  提出しない）。1 行で書いた `module.exports = { expo: { version: '…' } }` でも拾う。コメント
+  （行末の `//`、`/* … */`、`*` で始まる行）は先に落とす。`version` は文字列リテラルで
+  書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）。
+  `expo.version` より前に `version:` というキーを持つ別のオブジェクト（プラグインの設定等）を
+  置くと、そちらを拾うので避ける
 - **buildNumber / versionCode は手で管理しない。** `eas.json` の `appVersionSource: remote` と
   `production.autoIncrement` で EAS 側が増やす
 - **ビルドの完了は待たない**（`--no-wait`）。ワークフローは投入した時点で成功になる。
@@ -664,7 +673,7 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 version を上げる変更は、他の変更と同じ経路で `production` に入れる。
 
 1. `chore/bump-mobile-<バージョン>` を切り（切り方は他の作業ブランチと同じ →「作業ブランチの切り方」）、
-   `apps/mobile/app.config.ts` の `version` を上げる
+   `apps/mobile/app.config.ts`（`.js` の派生ではそちら）の `version` を上げる
 2. `release/*` へ PR でマージする（`release/*` への直接コミットは禁止）。この時点では
    何も提出されない — ワークフローが見るのは `production` への push だけ
 3. `release/*` → `production` の PR をマージすると、Web のデプロイ（`deploy.yml`）と並んで

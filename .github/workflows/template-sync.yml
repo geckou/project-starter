@@ -213,6 +213,24 @@ jobs:
 
           node scripts/sync-layers.mjs --template /tmp/template-layers.json
 
+          # sync-layers.mjs は JSON を JSON.stringify(…, null, 2) で書き戻すため、短い配列まで
+          # 1 要素 1 行に展開され、Prettier の書式とずれて同期 PR の format チェックが落ちる
+          # （#413）。書き換えた JSON だけを Prettier で整形し直す。
+          #
+          # このジョブは yarn install をしないので npx で取る。版はルート package.json
+          # （派生側のもの。同期対象外）に固定したものに合わせる。--no-config にするのは、
+          # .prettierrc.cjs が @geckou/prettier-config とプラグインを require するため
+          # （node_modules が無いと読めない）。JSON に効く項目（tabWidth 2 / printWidth 80）は
+          # Prettier の既定値と同じなので、結果は yarn format と変わらない
+          # sync-layers.mjs は外した層のファイルを消すことがある（renovate/mobile.json 等）。
+          # 消えたファイルを Prettier に渡すと失敗するので、--diff-filter=d で除く
+          changed_json=$(git diff --name-only --diff-filter=d -- '*.json')
+          if [ -n "$changed_json" ]; then
+            prettier_version=$(node -p "require('./package.json').devDependencies?.prettier ?? 'latest'")
+            printf '%s\n' "$changed_json" |
+              xargs -d '\n' npx --yes "prettier@${prettier_version}" --no-config --write
+          fi
+
           if git diff --quiet; then
             echo "外し直す層はありませんでした"
             exit 0

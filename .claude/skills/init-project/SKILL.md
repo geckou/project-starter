@@ -176,7 +176,8 @@ grep -rn '@geckou/' $EXCLUDES .
 
 mobile 層を外した場合はこの手順を飛ばす。
 
-`apps/mobile/app.config.ts` の以下を変更する:
+`apps/mobile/app.config.ts` の以下を変更する（`app.config.js` に置き換えた派生ではそちら。
+`mobile-release.yml` はどちらも読むが、両方を置くと失敗する）:
 
 | 項目 | 現在値 | 変更内容 |
 |---|---|---|

@@ -11,10 +11,11 @@ set -u
 # 検証するもの（[n] は下のセクション番号）:
 #   [1] apps/web/.env が SSR で読むキーと NEXT_PUBLIC_* を持ち、秘密を持たない
 #   [2] apps/functions/.env が許可リストのキーだけを持ち、秘密を持たない（functions 層のみ）
-#   [3] .env.local は全文コピーされる（ローカル開発と next build はこちらを読む）
+#   [3] .env.local / apps/web/.env.development.local は全文コピーされ、apps/web/.env.local は作らない
 #   [4] 環境を切り替えると、前の環境の値が消えて新しい値が入る
 #   [5] 許可リストのキーが Cloud Functions の予約語に当たらない
-#   [6] デプロイ中は apps/web/.env.local が退避され、終わると戻る
+#   [6] デプロイ中は apps/web/.env.* が退避され、終わると戻る
+#   [7] デプロイ前チェックの next build も、退避した状態で走る
 #
 # 「ファイルが無いので grep が空振りして緑」を避けるため、内容を見る前に
 # 必ず存在を主張する。層を持たない構成では、その層のセクションごと飛ばす。
@@ -149,6 +150,9 @@ fi
 
 echo "[1] apps/web/.env（framework-backed hosting の SSR 関数が読む）"
 
+# 以前の use-env.sh が書いた apps/web/.env.local が残っている状態から始める（[3] で消えることを見る）
+printf 'FIREBASE_API_KEY=%s\n' "$SECRET_VALUE" >"$WORK/apps/web/.env.local"
+
 if ! run_use_env staging; then
   fail "use-env.sh staging が失敗した" "$(cat "$WORK/use-env.log")"
 else
@@ -170,10 +174,10 @@ if require_file "$WORK/apps/web/.env" "apps/web/.env が生成される"; then
     pass "apps/web/.env に秘密が載らない"
   fi
 
-  # deploy.sh はデプロイ中 .env.local を退避するため、その間の next build は
+  # deploy.sh はデプロイ中 apps/web/.env.* を退避するため、その間の next build は
   # .env から NEXT_PUBLIC_* を読む。載っていないとビルド成果物から値が消える
   if grep -qx 'NEXT_PUBLIC_GTM_ID=GTM-STAGING' "$WORK/apps/web/.env"; then
-    pass "apps/web/.env に NEXT_PUBLIC_* が載る（.env.local 退避中のビルド用）"
+    pass "apps/web/.env に NEXT_PUBLIC_* が載る（apps/web/.env.* 退避中のビルド用）"
   else
     fail "apps/web/.env に NEXT_PUBLIC_* が無い（退避中のビルドで値が消える）" \
       "$(cat "$WORK/apps/web/.env")"
@@ -213,9 +217,9 @@ else
 fi
 
 echo ""
-echo "[3] .env.local は全文コピー（ローカル開発と next build が読む）"
+echo "[3] 全文コピー（ローカル開発の next dev が読む）"
 
-for target in .env.local apps/web/.env.local; do
+for target in .env.local apps/web/.env.development.local apps/web/.env.production.local; do
   if require_file "$WORK/$target" "$target が生成される"; then
     if grep -q "$SECRET_VALUE" "$WORK/$target"; then
       pass "$target は全文（サーバー専用の値も含む）"
@@ -224,6 +228,16 @@ for target in .env.local apps/web/.env.local; do
     fi
   fi
 done
+
+# apps/web/.env.local は Firebase エミュレーターが SSR 関数の環境変数として読む。
+# 全文コピーが入ると FIREBASE_* が予約プレフィックスの検査に当たり、SSR 関数ごと
+# 読み込めなくなる（#415）。以前の版が書いたものも消えていること
+if [ -e "$WORK/apps/web/.env.local" ]; then
+  fail "apps/web/.env.local が残っている（エミュレーターが FIREBASE_* を読んで SSR 関数が失敗する）" \
+    "$(cat "$WORK/apps/web/.env.local")"
+else
+  pass "apps/web/.env.local を作らない（以前の版が書いたものも消す）"
+fi
 
 echo ""
 echo "[4] 環境の切り替え"
@@ -312,11 +326,11 @@ EOF
 fi
 
 echo ""
-echo "[6] デプロイ中は apps/web/.env.local を退避する（関数へ同梱させない）"
+echo "[6] デプロイ中は apps/web/.env.* を退避する（関数へ同梱させない）"
 
 # firebase をスタブに差し替え、deploy.sh が firebase deploy を呼んだ時点の
 # ファイルの状態を記録する。framework-backed hosting は apps/web/.env.* を
-# 関数のソースへ同梱するため、その瞬間に .env.local が在ってはいけない（#329）
+# 関数のソースへ同梱するため、その瞬間に全文コピーが在ってはいけない（#329）
 cat >"$WORK/bin/firebase" <<'STUB'
 #!/bin/sh
 # deploy のときだけ、その時点の apps/web/ の状態を記録する。
@@ -338,8 +352,8 @@ DEPLOY_ENV_CONTENT="$WORK/deploy-env-content.txt"
 : >"$DEPLOY_ENV_CONTENT"
 export DEPLOY_SNAPSHOT DEPLOY_ENV_CONTENT
 
-# 退避をすり抜ける経路が無いか見るため、.env.local 以外も置いておく
-printf 'LEAK_CHECK=%s\n' "$SECRET_VALUE" >"$WORK/apps/web/.env.production.local"
+# 退避をすり抜ける経路が無いか見るため、全文コピー以外も置いておく
+printf 'LEAK_CHECK=%s\n' "$SECRET_VALUE" >"$WORK/apps/web/.env.test.local"
 
 # 事前チェック（type-check / lint / test / build）は node_modules が要るので飛ばす。
 # 検証したいのは env ファイルの出し入れだけ。
@@ -376,11 +390,11 @@ fi
 if [ -s "$DEPLOY_SNAPSHOT" ]; then
   pass "firebase deploy が呼ばれた"
 
-  if grep -qx '.env.local' "$DEPLOY_SNAPSHOT"; then
-    fail "デプロイ中に apps/web/.env.local が残っている（秘密が関数へ同梱される）" \
+  if grep -qx '.env.development.local' "$DEPLOY_SNAPSHOT"; then
+    fail "デプロイ中に apps/web/.env.development.local が残っている（秘密が関数へ同梱される）" \
       "$(cat "$DEPLOY_SNAPSHOT")"
   else
-    pass "デプロイ中は apps/web/.env.local が無い"
+    pass "デプロイ中は apps/web/.env.development.local（全文コピー）が無い"
   fi
 
   if grep -qx '.env' "$DEPLOY_SNAPSHOT"; then
@@ -412,16 +426,16 @@ else
   fail "デプロイ時点の apps/web/.env を読めていない" "$(cat "$WORK/deploy.log" | tail -10)"
 fi
 
-# .env.local 以外の .env.* も同梱されるので、まとめて退避されている必要がある
-if grep -qx '.env.production.local' "$DEPLOY_SNAPSHOT" 2>/dev/null; then
-  fail "デプロイ中に apps/web/.env.production.local が残っている（同じ経路で同梱される）" \
+# 全文コピー以外の .env.* も同梱されるので、まとめて退避されている必要がある
+if grep -qxE '[.]env[.](production|test)[.]local' "$DEPLOY_SNAPSHOT" 2>/dev/null; then
+  fail "デプロイ中に apps/web/.env.production.local / .env.test.local が残っている（同じ経路で同梱される）" \
     "$(cat "$DEPLOY_SNAPSHOT")"
 else
-  pass "デプロイ中は .env.local 以外の .env.* も退避されている"
+  pass "デプロイ中は全文コピー以外の .env.* も退避されている"
 fi
 
 # 退避したものは必ず戻す。戻らないとローカル開発が壊れる
-for restored in .env.local .env.production.local; do
+for restored in .env.development.local .env.production.local .env.test.local; do
   if [ -f "$WORK/apps/web/$restored" ]; then
     pass "デプロイ後に apps/web/$restored が戻る"
   else
@@ -435,6 +449,92 @@ if [ -d "$WORK/.deploy-env-stash" ]; then
   fail "退避ディレクトリが残っている" "$(ls -a "$WORK/.deploy-env-stash")"
 else
   pass "退避ディレクトリを残さない"
+fi
+
+echo ""
+echo "[7] デプロイ前チェックのビルドも退避した状態で走る"
+
+# 事前チェックのビルドが全文コピー（.env.production.local）を読むと、firebase deploy の
+# 中のビルド（apps/web/.env だけを読む）と結果が食い違い、WEB_SSR_ENV_KEYS の
+# 載せ忘れを事前チェックで拾えない。yarn をスタブにして、yarn build が呼ばれた時点の
+# apps/web/ を記録する（type-check / lint / test は何もしない）
+BUILD_SNAPSHOT="$WORK/build-snapshot.txt"
+: >"$BUILD_SNAPSHOT"
+export BUILD_SNAPSHOT
+
+cat >"$WORK/bin/yarn" <<'STUB'
+#!/bin/sh
+case "$1" in
+  build) ls -a apps/web 2>/dev/null | grep -E '^[.]env' >>"$BUILD_SNAPSHOT" ;;
+esac
+exit 0
+STUB
+chmod +x "$WORK/bin/yarn"
+
+if (cd "$WORK" && PATH="$WORK/bin:$PATH" \
+  bash scripts/deploy.sh staging --only hosting >"$WORK/deploy-checks.log" 2>&1); then
+  pass "事前チェック込みの deploy.sh が通る（yarn と firebase はスタブ）"
+else
+  fail "事前チェック込みの deploy.sh が失敗した" "$(tail -20 "$WORK/deploy-checks.log")"
+fi
+
+if [ ! -s "$BUILD_SNAPSHOT" ]; then
+  fail "事前チェックの yarn build が呼ばれていない（検証が素通りしている）" \
+    "$(tail -20 "$WORK/deploy-checks.log")"
+elif grep -qxE '[.]env[.].+' "$BUILD_SNAPSHOT"; then
+  fail "事前チェックのビルド中に apps/web/.env.* が残っている（デプロイ時のビルドと env が食い違う）" \
+    "$(cat "$BUILD_SNAPSHOT")"
+else
+  pass "事前チェックのビルド中は apps/web/.env だけが在る"
+fi
+
+for restored in .env.development.local .env.production.local; do
+  if [ -f "$WORK/apps/web/$restored" ]; then
+    pass "事前チェック込みのデプロイ後も apps/web/$restored が戻る"
+  else
+    fail "apps/web/$restored が戻っていない（ローカル開発が壊れる）" "$(ls -a "$WORK/apps/web")"
+  fi
+done
+
+# 事前チェックが失敗したときも退避を戻す。workspace 依存のバックアップはまだ作られて
+# いないので、呼び出し元のシェルにある同名の変数（BACKUP_DIR）を消してはいけない
+cat >"$WORK/bin/yarn" <<'STUB'
+#!/bin/sh
+case "$1" in
+  build) exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "$WORK/bin/yarn"
+
+UNRELATED_DIR="$WORK/unrelated-dir"
+mkdir -p "$UNRELATED_DIR"
+cp "$WORK/apps/web/package.json" "$WORK/web-package-before.json"
+
+if (cd "$WORK" && PATH="$WORK/bin:$PATH" BACKUP_DIR="$UNRELATED_DIR" \
+  bash scripts/deploy.sh staging --only hosting >"$WORK/deploy-fail.log" 2>&1); then
+  fail "事前チェックの build が失敗しても deploy.sh が成功扱いになった" "$(tail -20 "$WORK/deploy-fail.log")"
+else
+  pass "事前チェックの build が失敗すると deploy.sh も失敗する"
+fi
+
+if [ -f "$WORK/apps/web/.env.production.local" ] && [ ! -d "$WORK/.deploy-env-stash" ]; then
+  pass "事前チェックが失敗しても apps/web/.env.* を戻し、退避ディレクトリを残さない"
+else
+  fail "事前チェックの失敗後に退避が戻っていない" "$(ls -a "$WORK/apps/web" "$WORK/.deploy-env-stash" 2>&1)"
+fi
+
+if [ -d "$UNRELATED_DIR" ]; then
+  pass "事前チェックの失敗時に、呼び出し元の BACKUP_DIR を消さない"
+else
+  fail "事前チェックの失敗時に、呼び出し元の BACKUP_DIR が消えた"
+fi
+
+if cmp -s "$WORK/apps/web/package.json" "$WORK/web-package-before.json"; then
+  pass "事前チェックの失敗時に apps/web/package.json を変えない"
+else
+  fail "事前チェックの失敗時に apps/web/package.json が変わった" \
+    "$(diff "$WORK/web-package-before.json" "$WORK/apps/web/package.json")"
 fi
 
 summarize

@@ -22,7 +22,7 @@ fi
 # framework-backed hosting（firebase.json の frameworksBackend）では、SSR 用の関数を
 # firebase-tools が自動生成する。そのとき **hosting.source の .env** が関数の環境変数に
 # なる（firebase-tools 15 の lib/frameworks/index.js）。use-env.sh が
-# apps/web/.env.local を書くだけでは、サーバー専用の変数が SSR 側で undefined になる
+# 全文コピー（apps/web/.env.development.local）を書くだけでは、サーバー専用の変数が SSR 側で undefined になる
 # （middleware の Basic 認証が dev/stg で効かない等）。
 #
 # 秘密はここに入れない。apps/functions/.env と同じ理由で、関数の環境変数は
@@ -34,8 +34,8 @@ WEB_SSR_ENV_KEYS=(
 )
 
 # apps/web/.env には NEXT_PUBLIC_* も入れる。
-# deploy.sh はデプロイ中だけ apps/web/.env.local を退避するため（全文コピーの
-# .env.local が関数へ同梱されると、サーバー秘密まで載る。#329）、そのあいだの
+# deploy.sh はデプロイ中だけ apps/web/.env.* を退避するため（全文コピーが
+# 関数へ同梱されると、サーバー秘密まで載る。#329）、そのあいだの
 # next build は .env から NEXT_PUBLIC_* を読む。プレフィックスで機械的に拾うので、
 # 変数を足しても許可リストの更新は要らない。
 # NEXT_PUBLIC_* はブラウザに露出する前提の値なので、関数の環境変数に載っても増える
@@ -178,11 +178,32 @@ if [ "${ENV}" = "production" ]; then
 fi
 # layer:billing:end
 
-# .env.local にコピー（ルート + apps/web）
-# Next.js は apps/web/ の .env.local を読む
+# 全文コピー（ルートの .env.local と apps/web/.env.development.local）。
+#
+# apps/web 側を .env.local ではなく .env.development.local にするのは、Firebase の
+# エミュレーターのため（#415）。framework-backed hosting は apps/web/.env.* を SSR 関数の
+# ソースへ丸ごとコピーし、Functions エミュレーターはそのうち .env.local を
+# 関数の環境変数として読む（firebase-tools 15 の lib/functions/env.js）。全文コピーには
+# FIREBASE_ で始まるキー（Mobile 用の設定・FIREBASE_SERVICE_ACCOUNT_KEY）が入っており、
+# 予約プレフィックスの検査に当たって SSR 関数の読み込みごと失敗する。
+# .env.development.local はエミュレーターが読まない名前で、next dev は .env.local と
+# 同じく読むので、ローカル開発の挙動は変わらない。
+# 本番モード（next build / next start）でのローカル確認のため .env.production.local にも置く
+# （FIREBASE_SERVICE_ACCOUNT_KEY が要る /api/session 等）。これもエミュレーターは読まない。
+# どちらもデプロイ中は deploy.sh が apps/web/.env.* ごと退避するので、関数には同梱されない
 cp ".env.${ENV}" .env.local
-cp ".env.${ENV}" apps/web/.env.local
-echo "[done] .env.${ENV} → .env.local, apps/web/.env.local にコピーしました"
+cp ".env.${ENV}" apps/web/.env.development.local
+cp ".env.${ENV}" apps/web/.env.production.local
+
+# 以前の use-env.sh が書いた apps/web/.env.local を消す（全文コピーなので、残すと
+# エミュレーターがそれを読み、同じ失敗が続く）。以前もこのスクリプトが毎回
+# 無条件に上書きしていたファイルなので、消しても失うものは変わらない
+if [ -f apps/web/.env.local ]; then
+  rm -f apps/web/.env.local
+  echo "[done] 以前の apps/web/.env.local を削除しました（apps/web/.env.development.local へ移行）"
+fi
+
+echo "[done] .env.${ENV} → .env.local, apps/web/.env.development.local, apps/web/.env.production.local にコピーしました"
 
 # apps/web/.env を許可リストのキーだけで生成する
 warn_unsupported_public_keys
