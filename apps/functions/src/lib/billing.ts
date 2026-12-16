@@ -146,6 +146,16 @@ const cached = new Map<
  * コールドスタートに乗る（esbuild の `--external:stripe` により実ロードされる）。
  * Stripe を使わない構成では一度も使われないコストになる。
  */
+/**
+ * 秘密の値。前後の空白を落とす。
+ *
+ * Secret Manager は空のペイロードを受け付けない（400 Secret Payload cannot be empty）。
+ * 使わない環境の秘密は空白 1 文字のダミーで作り、ここで空文字として扱う（配線は無効のまま）
+ */
+function secretValue(secret: { value(): string }): string {
+  return secret.value().trim()
+}
+
 export async function getBilling(
   env: FunctionEnvironment = 'production'
 ): Promise<Billing> {
@@ -160,14 +170,14 @@ export async function getBilling(
 
   // .value() は未設定のとき警告を出す。キャッシュ判定より前に読むと、
   // このキーだけ警告の回数が他の 2 つと揃わない
-  const secretKey = STRIPE_SECRET_KEY.value()
+  const secretKey = secretValue(STRIPE_SECRET_KEY)
 
   // Web 決済（Stripe）を使わないプロジェクトでは STRIPE_SECRET_KEY 未設定のまま
   // でよい（/billing/* は 503、Stripe Webhook は 500 を返す）
   const stripe = secretKey
     ? {
         client: new (await import('stripe')).default(secretKey),
-        webhookSecret: STRIPE_WEBHOOK_SECRET.value(),
+        webhookSecret: secretValue(STRIPE_WEBHOOK_SECRET),
         allowedPriceIds: getAllowedPriceIds(),
         // テストモード（event.livemode === false）の Webhook は既定で無視される。
         // テスト用の Webhook シークレットを本番の Functions に配線したときに、
@@ -181,7 +191,7 @@ export async function getBilling(
       }
     : undefined
 
-  const revenuecatAuth = REVENUECAT_WEBHOOK_AUTH.value()
+  const revenuecatAuth = secretValue(REVENUECAT_WEBHOOK_AUTH)
 
   const billing = createBilling({
     firestore: getDb(),
