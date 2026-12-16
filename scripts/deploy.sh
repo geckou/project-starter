@@ -278,6 +278,19 @@ restore_stashed_env
 bash scripts/use-env.sh "${ENV}"
 echo ""
 
+# エミュレーター接続フラグの誤用ガード。
+# true のままビルドすると、デプロイしたアプリのクライアント SDK と SSR の Admin SDK が
+# localhost のエミュレーターを向いて動かない。.env.develop はローカル開発でも使う
+# （そちらでは true が正しい）ため、配布時ではなくデプロイ時に見る。
+# CI（deploy.yml）もこのスクリプトを通るので、ENV_FILE_* に混ざった場合もここで止まる
+for flag in NEXT_PUBLIC_USE_FIREBASE_EMULATOR EXPO_PUBLIC_USE_FIREBASE_EMULATOR; do
+  if grep -qE "^${flag}=[\"']?true" .env.local; then
+    echo "[error] .env.${ENV} の ${flag} が true になっています"
+    echo "  エミュレーター接続用のフラグです。デプロイするビルドに入れるとアプリが localhost を向きます。"
+    exit 1
+  fi
+done
+
 # デプロイ中だけ退避する env ファイル。
 #
 # framework-backed hosting は **apps/web/.env.* を丸ごと**関数のソースへ同梱する
