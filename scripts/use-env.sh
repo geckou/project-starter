@@ -91,6 +91,32 @@ FUNCTIONS_ENV_KEYS=(
 )
 # layer:functions:end
 
+# 派生プロジェクト固有のキー（scripts/project-env-keys.sh。同期対象外）。
+#
+# このファイルは Template Sync の対象なので、上の許可リストを派生が書き換えると
+# 次の同期で戻る。かといってこのファイルごと .templatesyncignore に入れると、
+# テンプレート側の修正（秘密の混入防止・データベース ID の検査など）が届かなくなる。
+# 派生が足すキーは scripts/project-env-keys.sh に次の形で書く（無ければ何も足さない）:
+#
+#   EXTRA_WEB_SSR_ENV_KEYS=(MY_SSR_KEY)
+#   EXTRA_FUNCTIONS_ENV_KEYS=(LLM_PROVIDER OPENAI_MODEL)
+#
+# 秘密を足してはいけない理由は上の 2 つの許可リストと同じ（関数の環境変数は閲覧者ロールから読める）。
+# scripts/test-env-distribution.sh の [5] がこのファイルのキーも予約語と照合する
+PROJECT_ENV_KEYS_FILE=scripts/project-env-keys.sh
+EXTRA_WEB_SSR_ENV_KEYS=()
+EXTRA_FUNCTIONS_ENV_KEYS=()
+
+if [ -f "${PROJECT_ENV_KEYS_FILE}" ]; then
+  # shellcheck source=/dev/null
+  . "${PROJECT_ENV_KEYS_FILE}"
+fi
+
+WEB_SSR_ENV_KEYS+=(${EXTRA_WEB_SSR_ENV_KEYS[@]+"${EXTRA_WEB_SSR_ENV_KEYS[@]}"})
+# layer:functions:start
+FUNCTIONS_ENV_KEYS+=(${EXTRA_FUNCTIONS_ENV_KEYS[@]+"${EXTRA_FUNCTIONS_ENV_KEYS[@]}"})
+# layer:functions:end
+
 # .env.<環境名> から指定キーの値を取り出す（前後のクォートは除去する）
 read_env_value() {
   local key=$1

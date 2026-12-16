@@ -17,6 +17,7 @@ set -u
 #   [6] デプロイ中は apps/web/.env.* が退避され、終わると戻る
 #   [7] デプロイ前チェックの next build も、退避した状態で走る
 #   [8] Firestore のデータベース ID が環境と食い違っていたら止める（firebase 層のみ）
+#   [9] scripts/project-env-keys.sh で派生が足したキーも配る
 #
 # 「ファイルが無いので grep が空振りして緑」を避けるため、内容を見る前に
 # 必ず存在を主張する。層を持たない構成では、その層のセクションごと飛ばす。
@@ -294,6 +295,21 @@ allowlist_keys=$(
     grep -vE '^(WEB_SSR_ENV_KEYS|FUNCTIONS_ENV_KEYS)=\(|^\)|^\s*#' |
     tr -d ' \t' | grep -v '^$'
 )
+
+# 派生が scripts/project-env-keys.sh で足したキーも同じく照合する（書式は自由なので、
+# 読み込んだ結果の配列を見る）
+if [ -f "$REPO/scripts/project-env-keys.sh" ]; then
+  project_keys=$(
+    bash -c '
+      EXTRA_WEB_SSR_ENV_KEYS=()
+      EXTRA_FUNCTIONS_ENV_KEYS=()
+      . "$1"
+      printf "%s\n" ${EXTRA_WEB_SSR_ENV_KEYS[@]+"${EXTRA_WEB_SSR_ENV_KEYS[@]}"} \
+        ${EXTRA_FUNCTIONS_ENV_KEYS[@]+"${EXTRA_FUNCTIONS_ENV_KEYS[@]}"}
+    ' _ "$REPO/scripts/project-env-keys.sh"
+  )
+  allowlist_keys=$(printf '%s\n%s\n' "$allowlist_keys" "$project_keys" | grep -v '^$')
+fi
 
 if [ -z "$allowlist_keys" ]; then
   fail "use-env.sh から許可リストを読み取れない" "検査が素通りしてしまいます"
@@ -612,6 +628,65 @@ if grep -q 'EXPECTED_FIRESTORE_DATABASE=' "$REPO/scripts/use-env.sh"; then
   else
     fail "production で未設定のときに止まるか警告した" "$(cat "$WORK/use-env.log")"
   fi
+fi
+
+
+echo ""
+echo "[9] scripts/project-env-keys.sh で派生が足したキー"
+
+# 本体の許可リストを書き換えずに、派生固有のキーを配れること。
+# 派生がこのファイルを持っていれば $WORK/scripts に一緒にコピーされているので、退避してから差し替える
+PROJECT_KEYS_FILE="$WORK/scripts/project-env-keys.sh"
+if [ -f "$PROJECT_KEYS_FILE" ]; then
+  mv "$PROJECT_KEYS_FILE" "$WORK/project-env-keys.sh.orig"
+fi
+
+cat >"$PROJECT_KEYS_FILE" <<'KEYS'
+EXTRA_WEB_SSR_ENV_KEYS=(PROJECT_SSR_KEY)
+EXTRA_FUNCTIONS_ENV_KEYS=(PROJECT_FUNCTIONS_KEY)
+KEYS
+
+cat >"$WORK/.env.staging" <<ENVFILE
+ALLOWED_ORIGINS=https://staging.example.com
+PROJECT_SSR_KEY=ssr-value
+PROJECT_FUNCTIONS_KEY=functions-value
+STRIPE_SECRET_KEY=${SECRET_VALUE}
+ENVFILE
+
+if ! run_use_env staging; then
+  fail "project-env-keys.sh があると use-env.sh staging が失敗する" "$(cat "$WORK/use-env.log")"
+else
+  if grep -qx 'PROJECT_SSR_KEY=ssr-value' "$WORK/apps/web/.env"; then
+    pass "EXTRA_WEB_SSR_ENV_KEYS のキーが apps/web/.env に載る"
+  else
+    fail "EXTRA_WEB_SSR_ENV_KEYS のキーが apps/web/.env に無い" "$(cat "$WORK/apps/web/.env")"
+  fi
+
+  if [ "$HAS_FUNCTIONS_LAYER" = true ]; then
+    if grep -qx 'PROJECT_FUNCTIONS_KEY=functions-value' "$WORK/apps/functions/.env"; then
+      pass "EXTRA_FUNCTIONS_ENV_KEYS のキーが apps/functions/.env に載る"
+    else
+      fail "EXTRA_FUNCTIONS_ENV_KEYS のキーが apps/functions/.env に無い" \
+        "$(cat "$WORK/apps/functions/.env")"
+    fi
+
+    if grep -q '^PROJECT_SSR_KEY=' "$WORK/apps/functions/.env"; then
+      fail "SSR 用に足したキーが apps/functions/.env にも載っている" "$(cat "$WORK/apps/functions/.env")"
+    else
+      pass "SSR 用に足したキーは apps/functions/.env に載らない"
+    fi
+  fi
+
+  if grep -q "$SECRET_VALUE" "$WORK/apps/web/.env" "$WORK/apps/functions/.env" 2>/dev/null; then
+    fail "足したキー以外の秘密まで載っている" "$(grep -n "$SECRET_VALUE" "$WORK/apps/web/.env" "$WORK/apps/functions/.env")"
+  else
+    pass "足したキー以外は従来どおり載らない"
+  fi
+fi
+
+rm -f "$PROJECT_KEYS_FILE"
+if [ -f "$WORK/project-env-keys.sh.orig" ]; then
+  mv "$WORK/project-env-keys.sh.orig" "$PROJECT_KEYS_FILE"
 fi
 
 summarize
