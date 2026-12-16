@@ -91,7 +91,7 @@ FUNCTIONS_ENV_KEYS=(
 )
 # layer:functions:end
 
-# 派生プロジェクト固有のキー（scripts/project-env-keys.sh。同期対象外）。
+# 派生プロジェクト固有のキー（scripts/project-env-keys.sh。テンプレートには無いので同期で上書きされない）。
 #
 # このファイルは Template Sync の対象なので、上の許可リストを派生が書き換えると
 # 次の同期で戻る。かといってこのファイルごと .templatesyncignore に入れると、

@@ -30,10 +30,6 @@ firestore.rules
 firestore.indexes.json
 storage.rules
 
-# 環境変数の配布に派生が足すキー（scripts/use-env.sh が読む。本体の許可リストを
-# 書き換えずに済むよう、派生固有のキーはここに書く）
-scripts/project-env-keys.sh
-
 # アプリ実装・共有コード（ドメインロジックはプロジェクト固有）
 apps/
 packages/
