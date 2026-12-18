@@ -1955,8 +1955,16 @@ mkdir -p "$FAKE_BIN"
 
 cat > "$FAKE_BIN/gh" <<'FAKEGH'
 #!/bin/sh
-# gh pr list --head <branch> --state open --json number --jq length の代役
+# gh pr list --head <branch> --state <open|merged> ... の代役。
+# open は件数（--jq length）、merged は各 PR の headRefOid を 1 行ずつ返す
 [ -n "$FAKE_GH_FAIL" ] && exit 1
+case " $* " in
+  (*' --state merged '*)
+    [ -n "$FAKE_GH_MERGED_FAIL" ] && exit 1
+    [ -n "$FAKE_GH_MERGED_HEADS" ] && printf '%s\n' "$FAKE_GH_MERGED_HEADS"
+    exit 0
+    ;;
+esac
 printf '%s\n' "${FAKE_GH_PR_COUNT:-0}"
 FAKEGH
 chmod +x "$FAKE_BIN/gh"
@@ -2042,6 +2050,30 @@ FAKE_GH_FAIL=1
 export FAKE_GH_FAIL
 run_pr 0 'gh が失敗したら何もしない（ネットワーク依存の安全側）' '{}'
 unset FAKE_GH_FAIL
+
+echo
+echo '=== stop-pr-reminder: マージ済みの PR（#426）==='
+# QA 修正の fix/* → release/* はマージ済みでも、既定ブランチから見ると未マージの
+# コミットが残る。存在しない PR を作らせない
+PR_TIP=$(git -C "$PR_WORK" rev-parse origin/feat/thing)
+FAKE_GH_MERGED_HEADS=$PR_TIP
+export FAKE_GH_MERGED_HEADS
+run_pr 0 'マージ済みの PR の先端と同じならブロックしない' '{}'
+
+FAKE_GH_MERGED_HEADS="0000000000000000000000000000000000000000
+$PR_TIP"
+run_pr 0 '同じブランチの PR が複数あっても、どれかの先端と同じならブロックしない' '{}'
+
+# マージ後にさらに push した分は、まだどの PR にも載っていない
+FAKE_GH_MERGED_HEADS=0000000000000000000000000000000000000000
+run_pr 2 'マージ後に追加の push があればブロックする' '{}'
+expect 'マージ済みの PR にも含まれていない' 'マージ済みの PR があっても止まる理由を伝える'
+unset FAKE_GH_MERGED_HEADS
+
+FAKE_GH_MERGED_FAIL=1
+export FAKE_GH_MERGED_FAIL
+run_pr 0 'マージ済みの PR を探す gh が失敗したら何もしない' '{}'
+unset FAKE_GH_MERGED_FAIL
 
 echo
 echo '=== stop-pr-reminder: 1 セッションで 1 回だけブロックする ==='
