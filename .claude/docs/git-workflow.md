@@ -673,6 +673,7 @@ gcloud services enable cloudfunctions.googleapis.com \
 ワークフローは両方を起動条件に持ち、実在する方を読む。**両方ある・どちらも無いときはジョブを失敗させる**
 （黙ってスキップすると、ストアに出したつもりで出ていない状態に気付けないため。#410）。
 `mobile-release.yml` は Template Sync の対象なので、派生側で `.js` 向けに書き換えないこと（同期で戻る）。
+`version` の読み取り（コメントの除去を含む）は `scripts/test-mobile-release-version.sh` が固定している。
 
 ```
 eas build --profile production --platform <ios|android|all> --auto-submit --no-wait

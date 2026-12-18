@@ -211,7 +211,8 @@
         "apps/mobile",
         "packages/eslint-config/expo.js",
         "renovate/mobile.json",
-        ".github/workflows/mobile-release.yml"
+        ".github/workflows/mobile-release.yml",
+        "scripts/test-mobile-release-version.sh"
       ],
       "blocks": [
         ".claude/docs/architecture.md",
