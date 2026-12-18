@@ -158,12 +158,112 @@ jobs:
           # 最初に現れる `version: '…'` の値。無ければ空。
           # 行頭に限らない（`module.exports = { expo: { version: '1.0.0' } }` のように
           # 1 行で書いた .js でも拾う。#410）。runtimeVersion 等の別のキーに当たらないよう、
-          # 直前が識別子の文字でないものだけを見る。コメントは先に落とす: 行末の // コメント
-          # （直前が空白か行頭のもの。'https://…' の // は残る）、1 行の /* … */、
-          # /* や * で始まる複数行コメントの行
+          # 直前が識別子の文字でないものだけを見る。コメントは先に落とす。
+          #
+          # コメントの除去は awk で 1 文字ずつ読み、「/* の中か」「文字列の中か」を持つ。
+          # 行単位の sed / grep では、中の行が * で始まらない複数行コメントの中身を
+          # 落とせない（#430）。文字列（' " `）の中の /* や // はコメントとみなさない
+          # （`assetBundlePatterns: ['**/*']` や 'https://…' を読み違えないため）。
+          # /* … */ は最初の */ で閉じる（#427）。' と " の文字列は行末で閉じたものとし、
+          # ` は行をまたいで持つ。正規表現リテラル（`/\/*$/` 等）の中も同じく見ない。
+          # / を正規表現の始まりとみなすのは、値が来る位置のときだけ: ファイルの先頭、
+          # 直前の文字が ( , = : [ ! & | ? { } ; + - * % < > ~ ^ のどれか（後置の ! ++ -- を
+          # 除く）、直前の語が return 等のキーワード。直前の文字は行をまたいで持つ（行頭の /
+          # も前の行の続きとして読む）。同じ行で閉じなければ割り算とみなして読み直す
           version_line() {
-            { sed -E 's#/[*].*[*]/##g; s#(^|[[:space:]])//.*$##' || true; } |
-              { grep -vE '^[[:space:]]*(/[*]|[*])' || true; } |
+            { awk '
+              function is_identifier(text) { return text ~ /^[A-Za-z0-9_$]$/ }
+              # いまの / が正規表現リテラルの始まりか（値が来る位置か）
+              function regex_allowed() {
+                if (previous == "") return 1
+                if (is_identifier(previous)) return index(keywords, " " word " ") > 0
+                # 識別子・) ・] の直後の ! は後置（TS の non-null）。ただし return 等の直後は前置
+                if (previous == "!") {
+                  if (is_identifier(before_previous)) return index(keywords, " " word " ") > 0
+                  return !(before_previous == ")" || before_previous == "]")
+                }
+                if ((previous == "+" || previous == "-") && before_previous == previous) return 0
+                return index(before_value, previous) > 0
+              }
+              BEGIN {
+                single_quote = "\047"
+                back_quote = "\140"
+                before_value = "(,=:[!&|?{};+-*%<>~^"
+                keywords = " return typeof case throw in of void delete new await yield instanceof else do "
+              }
+              {
+                out = ""
+                position = 1
+                division_at = 0
+                adjacent = ""
+                line_length = length($0)
+                while (position <= line_length) {
+                  character = substr($0, position, 1)
+                  pair = substr($0, position, 2)
+                  if (in_comment) {
+                    if (pair == "*/") { in_comment = 0; position += 2 } else position++
+                    adjacent = ""
+                    continue
+                  }
+                  if (quote != "") {
+                    out = out character
+                    if (character == "\\") {
+                      out = out substr($0, position + 1, 1)
+                      position += 2
+                      continue
+                    }
+                    if (character == quote) { quote = ""; before_previous = previous; previous = character; word = "" }
+                    position++
+                    continue
+                  }
+                  if (in_regex) {
+                    out = out character
+                    if (character == "\\") {
+                      out = out substr($0, position + 1, 1)
+                      position += 2
+                    } else {
+                      if (character == "[") in_class = 1
+                      else if (character == "]") in_class = 0
+                      else if (character == "/" && !in_class) {
+                        in_regex = 0
+                        before_previous = previous
+                        previous = "/"
+                        word = ""
+                      }
+                      position++
+                    }
+                    # 同じ行で閉じない正規表現は無い。割り算だったとみなして / の直後から読み直す
+                    if (in_regex && position > line_length) {
+                      in_regex = 0
+                      out = regex_out
+                      position = regex_at
+                      division_at = regex_at
+                    }
+                    continue
+                  }
+                  if (pair == "/*") { in_comment = 1; position += 2; continue }
+                  if (pair == "//") break
+                  if (character == "/" && position != division_at && regex_allowed()) {
+                    in_regex = 1
+                    in_class = 0
+                    regex_at = position
+                    regex_out = out
+                  } else if (character == single_quote || character == "\"" || character == back_quote) {
+                    quote = character
+                  } else if (character != " " && character != "\t" && character != "\r") {
+                    # word は直前の識別子の並び。文字が隣り合うときだけつなぐ（`else return` を 1 語にしない）
+                    if (is_identifier(character)) word = (is_identifier(adjacent) ? word : "") character
+                    before_previous = previous
+                    previous = character
+                  }
+                  adjacent = character
+                  out = out character
+                  position++
+                }
+                if (quote != back_quote) quote = ""
+                print out
+              }
+            ' || true; } |
               { grep -oE "(^|[^A-Za-z0-9_\$])['\"]?version['\"]?[[:space:]]*:[[:space:]]*['\"][^'\"]*['\"]" || true; } |
               head -n 1 |
               sed -E "s/.*:[[:space:]]*['\"]([^'\"]*)['\"]\$/\1/"
