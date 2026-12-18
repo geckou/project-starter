@@ -84,6 +84,15 @@ describe('billing の配線', () => {
     passed.config = undefined
   })
 
+  it('空白だけのダミー値は未設定として扱う（Secret Manager は空の値を受け付けないため）', async () => {
+    const { getBilling } = await import('../src/lib/billing')
+
+    vi.stubEnv('STRIPE_SECRET_KEY', ' ')
+    await getBilling()
+
+    expect(loaded.stripe).toBe(false)
+  })
+
   it('STRIPE_SECRET_KEY があるときだけ、リクエスト時に stripe を読み込む', async () => {
     const { getBilling } = await import('../src/lib/billing')
 
