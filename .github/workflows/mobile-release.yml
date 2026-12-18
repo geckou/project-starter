@@ -158,14 +158,42 @@ jobs:
           # 最初に現れる `version: '…'` の値。無ければ空。
           # 行頭に限らない（`module.exports = { expo: { version: '1.0.0' } }` のように
           # 1 行で書いた .js でも拾う。#410）。runtimeVersion 等の別のキーに当たらないよう、
-          # 直前が識別子の文字でないものだけを見る。コメントは先に落とす: 行末の // コメント
-          # （直前が空白か行頭のもの。'https://…' の // は残る）、1 行の /* … */、
-          # /* や * で始まる複数行コメントの行。/* … */ は最初の */ で閉じる（ERE には
-          # 最短一致が無いので、`*/` を含まない並びとして書く。`.*` だと同じ行の 2 つの
-          # コメントの間にある version まで消える。#427）
+          # 直前が識別子の文字でないものだけを見る。コメントは先に落とす。
+          #
+          # コメントの除去は awk で、行をまたいで「/* の中か」を持ちながら左から読む。
+          # 行単位の sed / grep では、中の行が * で始まらない複数行コメントの中身を
+          # 落とせない（#430）。/* … */ は最初の */ で閉じる（#427）。// は直前が空白か
+          # 行頭のものだけを行末までのコメントとみなす（'https://…' の // は残る）。
+          # /* と // は先に現れた方を採る（`/* a // b */ version` と
+          # `version: '1', // c /* d` の両方を正しく読むため）
           version_line() {
-            { sed -E 's#/[*]([^*]|[*]+[^*/])*[*]+/##g; s#(^|[[:space:]])//.*$##' || true; } |
-              { grep -vE '^[[:space:]]*(/[*]|[*])' || true; } |
+            { awk '
+              {
+                line = $0
+                out = ""
+                while (line != "") {
+                  if (in_comment) {
+                    close_at = index(line, "*/")
+                    if (close_at == 0) { line = ""; break }
+                    line = substr(line, close_at + 2)
+                    in_comment = 0
+                    continue
+                  }
+                  open_at = index(line, "/*")
+                  line_comment_at = 0
+                  if (match(line, /(^|[[:space:]])\/\//)) line_comment_at = RSTART
+                  if (line_comment_at > 0 && (open_at == 0 || line_comment_at < open_at)) {
+                    out = out substr(line, 1, line_comment_at - 1)
+                    break
+                  }
+                  if (open_at == 0) { out = out line; break }
+                  out = out substr(line, 1, open_at - 1)
+                  line = substr(line, open_at + 2)
+                  in_comment = 1
+                }
+                print out
+              }
+            ' || true; } |
               { grep -oE "(^|[^A-Za-z0-9_\$])['\"]?version['\"]?[[:space:]]*:[[:space:]]*['\"][^'\"]*['\"]" || true; } |
               head -n 1 |
               sed -E "s/.*:[[:space:]]*['\"]([^'\"]*)['\"]\$/\1/"

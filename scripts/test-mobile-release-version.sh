@@ -12,6 +12,8 @@ set -u
 #   2. 行末の // コメント、'https://…' の // は残す
 #   3. 1 行で書いた .js（#410）、runtimeVersion 等の別のキーを拾わない
 #   4. コメントの中の version は拾わない
+#   5. 中の行が * で始まらない複数行コメントの中身も読み飛ばす（#430）
+#   6. /* と // は先に現れた方をコメントの始まりとみなす
 
 cd "$(dirname "$0")/.."
 WORKFLOW=.github/workflows/mobile-release.yml
@@ -46,10 +48,10 @@ check() {
   actual=$(printf '%s\n' "$input" | version_line)
   if [ "$actual" = "$expected" ]; then
     passed=$((passed + 1))
-    echo "  [ok] ${input} => '${actual}'"
+    echo "  [ok] ${input//$'\n'/⏎} => '${actual}'"
   else
     failed=$((failed + 1))
-    echo "  [NG] ${input} => '${actual}'（期待: '${expected}'）"
+    echo "  [NG] ${input//$'\n'/⏎} => '${actual}'（期待: '${expected}'）"
   fi
 }
 
@@ -63,8 +65,18 @@ check "module.exports = { expo: { version: '1.0.0' } }" '1.0.0'
 check "  runtimeVersion: '3', version: '1.2.0'" '1.2.0'
 check '  "version": "3.0.0",' '3.0.0'
 check "  // version: '9.9.9'" ''
-check " * version: '9.9.9'" ''
 check "  runtimeVersion: '3'" ''
+
+# 複数行コメント（#430）
+check $'/* multi\n version: \'9.9.9\'\n */\nversion: \'1.0.5\'' '1.0.5'
+check $'/*\n  note\n */ version: \'2.1.0\'' '2.1.0'
+check $'/**\n * version: \'9.9.9\'\n */\nexport default { version: \'2.2.0\' }' '2.2.0'
+check $'/* unclosed\n version: \'9.9.9\'' ''
+
+# /* と // の前後
+check "/* a // b */ version: '1.8.0'" '1.8.0'
+check $'  // c /* d\n  version: \'1.7.0\'' '1.7.0'
+check "/* a */// version: '9.9.9'" ''
 
 echo ""
 echo "passed: ${passed}, failed: ${failed}"
