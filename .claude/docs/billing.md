@@ -163,8 +163,8 @@ yarn env:develop
 > `STRIPE_SECRET_KEY` に `NEXT_PUBLIC_` を**絶対に付けない**。ブラウザに漏れる。
 > `NEXT_PUBLIC_STRIPE_PRICE_ID` は公開されても問題ない値（購入可否はサーバーの許可リストで決まる）。
 
-**Functions に秘密でない環境変数を追加したときは `scripts/use-env.sh` の
-`FUNCTIONS_ENV_KEYS` にも追記すること。**許可リストに無いキーは
+**Functions に秘密でない環境変数を追加したときは `scripts/project-env-keys.sh` の
+`EXTRA_FUNCTIONS_ENV_KEYS` にも追記すること。**許可リストに無いキーは
 `apps/functions/.env` に配布されない。秘密は逆に、ここへ**足さない**。
 
 ### 1-4. テストモードと本番モードを分ける
@@ -322,7 +322,7 @@ REVENUECAT_API_KEY_GOOGLE=goog_...
 
 > ⚠️ `apps/functions/.env` を直接編集しない。`yarn env:<環境名>` が
 > ルートの `.env.<環境名>` から毎回生成し直すため、書いた値は次の環境切替で消える。
-> 新しいキーを足すときは `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS` と
+> 新しいキーを足すときは `scripts/project-env-keys.sh` の `EXTRA_FUNCTIONS_ENV_KEYS` と
 > `apps/functions/.env.example` にも追記する。**秘密は `FUNCTIONS_ENV_KEYS` に足さず、
 > Secret Manager に置く**（→ 1-2）。
 
@@ -545,7 +545,7 @@ yarn test:rules  # Firestore / Storage ルール（要 Firebase エミュレー�
 | price ID は合っているのに Stripe 側で `No such price` | テストモードで作った price を本番キーで使っている（またはその逆）。price ID はモードごとに別物 |
 | `yarn env:develop` がエラーで止まる | `.env.develop` に本番キー（`sk_live_` / `rk_live_`）が入っている。テストキーに差し替える |
 | `yarn env:production` がエラーで止まる | `.env.production` に `STRIPE_ALLOW_TEST_MODE=true` / `REVENUECAT_ALLOW_SANDBOX=true` が残っている（develop の複製でよく起きる）。空にする |
-| 環境を切り替えたのに Functions が前の環境を見ている | Functions に追加した環境変数が `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS` に入っていない |
+| 環境を切り替えたのに Functions が前の環境を見ている | Functions に追加した環境変数が `scripts/project-env-keys.sh` の `EXTRA_FUNCTIONS_ENV_KEYS`（本体のキーなら `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS`）に入っていない |
 | `/billing/portal` が 500 | Stripe Dashboard でカスタマーポータルを有効化していない |
 | `/billing/portal` が 404 | そのユーザーが Stripe で一度も購入しておらず顧客が存在しない。IAP で購入したユーザーはこちら（ストアの設定画面へ誘導する） |
 | `/billing/*` が 503 | `STRIPE_SECRET_KEY` が未設定。Web 決済を使わない構成なら正常な挙動 |

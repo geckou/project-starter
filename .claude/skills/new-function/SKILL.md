@@ -107,7 +107,7 @@ export const onUserCreate = onDocumentCreated(
 - 配列は複数形にする（`users`, `tokens`）
 - Functions 固有の環境変数は**ルートの `.env.<環境名>`** に追加する。
   `apps/functions/.env` は `yarn env:<環境名>` が毎回生成し直すので直接編集しない。
-  新しいキーは `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS` と
+  新しいキーは `scripts/project-env-keys.sh` の `EXTRA_FUNCTIONS_ENV_KEYS`（テンプレート本体が持つキーは `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS`） と
   `apps/functions/.env.example`、ルートの `.env.example` の Functions セクションにも追記する
 - **秘密（API キー・署名シークレット）は `.env` ではなく Secret Manager に置く。**
   `defineSecret('NAME')` で宣言し、`onRequest({ secrets: [NAME] })` に渡した関数だけが

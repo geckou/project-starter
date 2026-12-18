@@ -217,7 +217,7 @@ app/<path>/
 `FUNCTIONS_ENV_KEYS` の許可リストに載ったキーだけを抽出して生成する。Functions の `.env` は
 デプロイ時に関数の環境変数として取り込まれるため、`FIREBASE_SERVICE_ACCOUNT_KEY` のような
 不要なサーバー秘密を載せないための措置。**Functions に環境変数を追加したら
-`scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS` にも追記すること。**
+`scripts/project-env-keys.sh` の `EXTRA_FUNCTIONS_ENV_KEYS`（テンプレート本体が持つキーは `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS`） にも追記すること。**
 
 **秘密は `.env` に置かない。** `.env` の値は関数の環境変数としてデプロイされ、閲覧者ロールでも
 Cloud Console / `gcloud functions describe` から読める。外部サービスの API キーや Webhook の

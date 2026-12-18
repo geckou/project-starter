@@ -48,7 +48,7 @@ yarn format
   未設定だと `/api` が 500 を返す（全許可へはフォールバックしない）。
   全許可になるのは `FUNCTIONS_EMULATOR=true` のときだけ
 - `NEXT_PUBLIC_API_BASE_URL` — Web から API を呼ぶベース URL。環境ごとに変わる
-- 新しい環境変数を Functions に足したら `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS` にも追記する
+- 新しい環境変数を Functions に足したら `scripts/project-env-keys.sh` の `EXTRA_FUNCTIONS_ENV_KEYS`（テンプレート本体が持つキーは `scripts/use-env.sh` の `FUNCTIONS_ENV_KEYS`） にも追記する
   （ここに無いキーは `apps/functions/.env` へ配布されない）
 - **秘密は `.env` に置かない。** `.env` の値は関数の環境変数としてデプロイされ、閲覧者ロールでも
   Cloud Console から読める。`defineSecret()` で宣言して `onRequest({ secrets })` に渡す
