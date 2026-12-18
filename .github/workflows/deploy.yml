@@ -200,6 +200,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           HEAD_SHA: ${{ github.sha }}
           DEPLOY_ENV: ${{ steps.env.outputs.name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           # 1 つの Firebase プロジェクトに全環境を相乗りさせるため、環境ごとに配るものを
           # deploy.sh と同じ判定（scripts/lib/deploy-targets.mjs）で決める（#358 / #408）。
@@ -230,6 +231,16 @@ jobs:
           # layer:functions:start
           ALL="functions,${ALL}"
           # layer:functions:end
+
+          # 手動実行は回復手段なので、差分判定をせず全ターゲットを配る。
+          # 差分判定を通すと、同じコミットで成功済みのデプロイを手動実行したとき差分が空になり
+          # 何も配られない（シークレットを更新したあとの配り直しにも使えない）
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "手動実行のため、差分判定をせず全ターゲットをデプロイします"
+            filter_targets "$ALL"
+            echo "targets=$FILTERED_TARGETS" >> $GITHUB_OUTPUT
+            exit 0
+          fi
 
           # 「run が成功した」だけでは基準にできない。deploy=false（シークレット
           # 未設定・対象外ブランチ）や targets が空の run も success になり、
