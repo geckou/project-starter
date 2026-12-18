@@ -91,6 +91,12 @@ check $'const base = process.env.URL.replace(/\\/*$/, \'\')\nexport default { ve
 check $'const re = /[/*]/\nexport default { version: \'1.0.1\' }' '1.0.1'
 check $'const re = /`/\n// version: \'9.9.9\'\nexport default { version: \'1.0.2\' }' '1.0.2'
 check "const half = width / 2 /* c */, version = { version: '1.0.3' }" '1.0.3'
+check $'const half = height! / 2 // version: \'9.9.9\'\nexport default { version: \'1.0.4\' }' '1.0.4'
+check $'const h = i++ / 2 // version: \'9.9.9\'\nexport default { version: \'1.0.5\' }' '1.0.5'
+check $'const ratio = width\n  / height // version: \'9.9.9\'\nexport default { version: \'1.0.6\' }' '1.0.6'
+check "const h = n! / 2, sep = '/', url = 'https://x.dev', version = { version: '1.0.7' }" '1.0.7'
+check $'function isUrl(s) { return /\\/*$/.test(s) }\nexport default { version: \'1.0.8\' }' '1.0.8'
+check $'const ok = !/\\/*$/.test(s)\nexport default { version: \'1.0.9\' }' '1.0.9'
 
 echo ""
 echo "passed: ${passed}, failed: ${failed}"
