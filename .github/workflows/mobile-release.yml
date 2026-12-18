@@ -165,12 +165,20 @@ jobs:
           # 落とせない（#430）。文字列（' " `）の中の /* や // はコメントとみなさない
           # （`assetBundlePatterns: ['**/*']` や 'https://…' を読み違えないため）。
           # /* … */ は最初の */ で閉じる（#427）。' と " の文字列は行末で閉じたものとし、
-          # ` は行をまたいで持つ
+          # ` は行をまたいで持つ。正規表現リテラル（`/\/*$/` 等）の中も同じく見ない。
+          # / を正規表現の始まりとみなすのは、行頭か、値が来る位置（直前の文字が
+          # ( , = : [ ! & | ? { } ; + - * % < > ~ ^ のどれか）のときだけ（それ以外は割り算）
           version_line() {
             { awk '
-              BEGIN { single_quote = "\047"; back_quote = "\140" }
+              BEGIN {
+                single_quote = "\047"
+                back_quote = "\140"
+                before_value = "(,=:[!&|?{};+-*%<>~^}"
+              }
               {
                 out = ""
+                previous = ""
+                in_regex = 0
                 position = 1
                 line_length = length($0)
                 while (position <= line_length) {
@@ -187,13 +195,33 @@ jobs:
                       position += 2
                       continue
                     }
-                    if (character == quote) quote = ""
+                    if (character == quote) { quote = ""; previous = character }
+                    position++
+                    continue
+                  }
+                  if (in_regex) {
+                    out = out character
+                    if (character == "\\") {
+                      out = out substr($0, position + 1, 1)
+                      position += 2
+                      continue
+                    }
+                    if (character == "[") in_class = 1
+                    else if (character == "]") in_class = 0
+                    else if (character == "/" && !in_class) { in_regex = 0; previous = "/" }
                     position++
                     continue
                   }
                   if (pair == "/*") { in_comment = 1; position += 2; continue }
                   if (pair == "//") break
-                  if (character == single_quote || character == "\"" || character == back_quote) quote = character
+                  if (character == "/" && (previous == "" || index(before_value, previous) > 0)) {
+                    in_regex = 1
+                    in_class = 0
+                  } else if (character == single_quote || character == "\"" || character == back_quote) {
+                    quote = character
+                  } else if (character != " " && character != "\t") {
+                    previous = character
+                  }
                   out = out character
                   position++
                 }

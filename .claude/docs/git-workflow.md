@@ -691,7 +691,8 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 - **version は評価せず、文字列として値を取り出して比べる。** push の直前のコミットと今回とで、
   `app.config.ts`（`.js`）の最初の `version: '…'` の値が違えば提出する（引用符や空白だけの違いでは
   提出しない）。1 行で書いた `module.exports = { expo: { version: '…' } }` でも拾う。コメント
-  （行末の `//` と、行をまたぐものを含む `/* … */`。文字列の中の `/*` や `//` は除く）は先に落とす。`version` は文字列リテラルで
+  （行末の `//` と、行をまたぐものを含む `/* … */`。文字列と正規表現リテラルの中の `/*` や `//` は除く）は先に落とす。
+  `'` と `"` の文字列は 1 行で閉じている前提で読む（`` ` `` は行をまたいでよい）。`version` は文字列リテラルで
   書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）。
 - **設定ファイルに `version` のリテラルが無ければ `app.json` の `expo.version` を見る。** `app.config.js` が
   `app.json` を継承して `extra` だけ足す構成（移植したプロジェクトに多い）では version が `app.json` に
