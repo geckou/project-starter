@@ -22,13 +22,16 @@ if [ ! -f "$WORKFLOW" ]; then
 fi
 
 # `version_line() {` から、同じ字下げの `}` までを切り出して字下げを外す
+# （閉じ括弧は字下げを文字列で比べる。動的な正規表現の {n} は古い mawk が解釈しない）
 definition=$(awk '
   /^[[:space:]]*version_line\(\) \{$/ { match($0, /^[[:space:]]*/); indent = RLENGTH; on = 1 }
   on { print substr($0, indent + 1) }
-  on && $0 ~ "^[[:space:]]{" indent "}}$" { exit }
+  on && substr($0, indent + 1) == "}" && substr($0, 1, indent) ~ /^[[:space:]]*$/ { exit }
 ' "$WORKFLOW")
 
-if [ -z "$definition" ]; then
+# 閉じ括弧で止まらなければ run スクリプトの残りまで eval してしまい、何も検証せずに
+# 緑で終わる。最後の行が `}` であることを確かめてから評価する
+if [ -z "$definition" ] || [ "$(printf '%s\n' "$definition" | tail -n 1)" != '}' ]; then
   echo "[NG] $WORKFLOW から version_line() を切り出せない"
   exit 1
 fi
