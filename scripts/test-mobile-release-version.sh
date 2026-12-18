@@ -14,6 +14,7 @@ set -u
 #   4. コメントの中の version は拾わない
 #   5. 中の行が * で始まらない複数行コメントの中身も読み飛ばす（#430）
 #   6. /* と // は先に現れた方をコメントの始まりとみなす
+#   7. 文字列（' " `）の中の /* や // はコメントとみなさない
 
 cd "$(dirname "$0")/.."
 WORKFLOW=.github/workflows/mobile-release.yml
@@ -77,6 +78,13 @@ check $'/* unclosed\n version: \'9.9.9\'' ''
 check "/* a // b */ version: '1.8.0'" '1.8.0'
 check $'  // c /* d\n  version: \'1.7.0\'' '1.7.0'
 check "/* a */// version: '9.9.9'" ''
+
+# 文字列の中の /* や //（* で始まる行の中身を拾わないことは、上の /** のケースが担う）
+check $'  assetBundlePatterns: [\'**/*\'],\n  version: \'1.2.3\'' '1.2.3'
+check $'  files: "assets/*",\n  version: \'1.2.4\'' '1.2.4'
+check "  name: 'see //foo', version: '1.3.0'" '1.3.0'
+check $'  name: \'it\\\'s /*\',\n  version: \'1.9.1\'' '1.9.1'
+check $'  description: `a\n/* b`,\n  version: \'1.9.2\'' '1.9.2'
 
 echo ""
 echo "passed: ${passed}, failed: ${failed}"

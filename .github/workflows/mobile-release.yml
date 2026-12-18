@@ -160,37 +160,44 @@ jobs:
           # 1 行で書いた .js でも拾う。#410）。runtimeVersion 等の別のキーに当たらないよう、
           # 直前が識別子の文字でないものだけを見る。コメントは先に落とす。
           #
-          # コメントの除去は awk で、行をまたいで「/* の中か」を持ちながら左から読む。
+          # コメントの除去は awk で 1 文字ずつ読み、「/* の中か」「文字列の中か」を持つ。
           # 行単位の sed / grep では、中の行が * で始まらない複数行コメントの中身を
-          # 落とせない（#430）。/* … */ は最初の */ で閉じる（#427）。// は直前が空白か
-          # 行頭のものだけを行末までのコメントとみなす（'https://…' の // は残る）。
-          # /* と // は先に現れた方を採る（`/* a // b */ version` と
-          # `version: '1', // c /* d` の両方を正しく読むため）
+          # 落とせない（#430）。文字列（' " `）の中の /* や // はコメントとみなさない
+          # （`assetBundlePatterns: ['**/*']` や 'https://…' を読み違えないため）。
+          # /* … */ は最初の */ で閉じる（#427）。' と " の文字列は行末で閉じたものとし、
+          # ` は行をまたいで持つ
           version_line() {
             { awk '
+              BEGIN { single_quote = "\047"; back_quote = "\140" }
               {
-                line = $0
                 out = ""
-                while (line != "") {
+                position = 1
+                line_length = length($0)
+                while (position <= line_length) {
+                  character = substr($0, position, 1)
+                  pair = substr($0, position, 2)
                   if (in_comment) {
-                    close_at = index(line, "*/")
-                    if (close_at == 0) { line = ""; break }
-                    line = substr(line, close_at + 2)
-                    in_comment = 0
+                    if (pair == "*/") { in_comment = 0; position += 2 } else position++
                     continue
                   }
-                  open_at = index(line, "/*")
-                  line_comment_at = 0
-                  if (match(line, /(^|[[:space:]])\/\//)) line_comment_at = RSTART
-                  if (line_comment_at > 0 && (open_at == 0 || line_comment_at < open_at)) {
-                    out = out substr(line, 1, line_comment_at - 1)
-                    break
+                  if (quote != "") {
+                    out = out character
+                    if (character == "\\") {
+                      out = out substr($0, position + 1, 1)
+                      position += 2
+                      continue
+                    }
+                    if (character == quote) quote = ""
+                    position++
+                    continue
                   }
-                  if (open_at == 0) { out = out line; break }
-                  out = out substr(line, 1, open_at - 1)
-                  line = substr(line, open_at + 2)
-                  in_comment = 1
+                  if (pair == "/*") { in_comment = 1; position += 2; continue }
+                  if (pair == "//") break
+                  if (character == single_quote || character == "\"" || character == back_quote) quote = character
+                  out = out character
+                  position++
                 }
+                if (quote != back_quote) quote = ""
                 print out
               }
             ' || true; } |
