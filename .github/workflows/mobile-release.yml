@@ -177,7 +177,11 @@ jobs:
               function regex_allowed() {
                 if (previous == "") return 1
                 if (is_identifier(previous)) return index(keywords, " " word " ") > 0
-                if (previous == "!") return !(is_identifier(before_previous) || before_previous == ")" || before_previous == "]")
+                # 識別子・) ・] の直後の ! は後置（TS の non-null）。ただし return 等の直後は前置
+                if (previous == "!") {
+                  if (is_identifier(before_previous)) return index(keywords, " " word " ") > 0
+                  return !(before_previous == ")" || before_previous == "]")
+                }
                 if ((previous == "+" || previous == "-") && before_previous == previous) return 0
                 return index(before_value, previous) > 0
               }
@@ -191,12 +195,14 @@ jobs:
                 out = ""
                 position = 1
                 division_at = 0
+                adjacent = ""
                 line_length = length($0)
                 while (position <= line_length) {
                   character = substr($0, position, 1)
                   pair = substr($0, position, 2)
                   if (in_comment) {
                     if (pair == "*/") { in_comment = 0; position += 2 } else position++
+                    adjacent = ""
                     continue
                   }
                   if (quote != "") {
@@ -245,11 +251,12 @@ jobs:
                   } else if (character == single_quote || character == "\"" || character == back_quote) {
                     quote = character
                   } else if (character != " " && character != "\t" && character != "\r") {
-                    if (is_identifier(character)) word = (is_identifier(previous) ? word : "") character
-                    else word = ""
+                    # word は直前の識別子の並び。文字が隣り合うときだけつなぐ（`else return` を 1 語にしない）
+                    if (is_identifier(character)) word = (is_identifier(adjacent) ? word : "") character
                     before_previous = previous
                     previous = character
                   }
+                  adjacent = character
                   out = out character
                   position++
                 }

@@ -97,6 +97,10 @@ check $'const ratio = width\n  / height // version: \'9.9.9\'\nexport default { 
 check "const h = n! / 2, sep = '/', url = 'https://x.dev', version = { version: '1.0.7' }" '1.0.7'
 check $'function isUrl(s) { return /\\/*$/.test(s) }\nexport default { version: \'1.0.8\' }' '1.0.8'
 check $'const ok = !/\\/*$/.test(s)\nexport default { version: \'1.0.9\' }' '1.0.9'
+check $'function valid(s) { return !/[/*]/.test(s) }\nexport default { version: \'1.1.0\' }' '1.1.0'
+check $'function f(s) { if (a) x(); else return /[/*]/.test(s) }\nexport default { version: \'1.1.1\' }' '1.1.1'
+check $'function f(s) { return\n  /[/*]/.test(s) }\nexport default { version: \'1.1.2\' }' '1.1.2'
+check $'const t = a.b! / 2 // version: \'9.9.9\'\nexport default { version: \'1.1.3\' }' '1.1.3'
 
 echo ""
 echo "passed: ${passed}, failed: ${failed}"
