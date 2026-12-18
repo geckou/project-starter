@@ -23,10 +23,13 @@ on:
     #
     # Expo の設定ファイルは .ts と .js のどちらもありうる（移植したプロジェクトは .js が多い）。
     # このファイルは Template Sync の対象で派生側の書き換えが同期のたびに戻るため、
-    # 両方を書いておき、実際に読むファイルは下の Resolve app config で選ぶ（#410）
+    # 両方を書いておき、実際に読むファイルは下の Resolve app config で選ぶ（#410）。
+    # app.config.* が version を持たず app.json を継承している場合は app.json の
+    # expo.version を見るため、app.json も監視する
     paths:
       - 'apps/mobile/app.config.ts'
       - 'apps/mobile/app.config.js'
+      - 'apps/mobile/app.json'
   # version を変えずに出し直したいとき（失敗した回のやり直し、片方のプラットフォームだけ
   # 出したいとき）の手動実行。version の比較はしない
   workflow_dispatch:
@@ -166,6 +169,11 @@ jobs:
               sed -E "s/.*:[[:space:]]*['\"]([^'\"]*)['\"]\$/\1/"
           }
 
+          # app.json の expo.version。無い・JSON として読めない場合は空
+          app_json_version() {
+            jq -r '.expo.version // empty | strings' 2>/dev/null || true
+          }
+
           BASE=""
           ZERO_SHA="0000000000000000000000000000000000000000"
 
@@ -203,11 +211,23 @@ jobs:
           fi
           NEW=$(version_line < "$APP_CONFIG")
 
+          # 設定ファイルに version のリテラルが無いものは、継承元の app.json の
+          # expo.version を見る（app.config.* が app.json を読み込んで extra だけ足す派生）。
+          # 直前のコミットも同じ規則で読むので、version を app.json へ移しただけなら
+          # 値が同じで提出しない
+          APP_JSON="$(dirname "$APP_CONFIG")/app.json"
+          if [ -z "$OLD" ]; then
+            OLD=$(git show "${BASE}:${APP_JSON}" 2>/dev/null | app_json_version)
+          fi
+          if [ -z "$NEW" ] && [ -f "$APP_JSON" ]; then
+            NEW=$(app_json_version < "$APP_JSON")
+          fi
+
           echo "直前（${BASE}）: ${OLD:-（なし）}"
           echo "今回: ${NEW:-（なし）}"
 
           if [ -z "$NEW" ]; then
-            echo "::warning::${APP_CONFIG} に version が見つかりません（version: '1.0.0' の形で文字列リテラルで書かれている前提です）。提出をスキップします"
+            echo "::warning::${APP_CONFIG} にも ${APP_JSON} にも version が見つかりません（${APP_CONFIG} に version: '1.0.0' の形の文字列リテラルで書くか、app.json の expo.version に書く前提です）。提出をスキップします"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           elif [ "$OLD" = "$NEW" ]; then
             echo "version は変わっていないため、提出をスキップします"

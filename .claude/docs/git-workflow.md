@@ -692,6 +692,10 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
   提出しない）。1 行で書いた `module.exports = { expo: { version: '…' } }` でも拾う。コメント
   （行末の `//`、`/* … */`、`*` で始まる行）は先に落とす。`version` は文字列リテラルで
   書いたままにすること（`version: pkg.version` のような式にすると検知できず、警告を出してスキップする）。
+- **設定ファイルに `version` のリテラルが無ければ `app.json` の `expo.version` を見る。** `app.config.js` が
+  `app.json` を継承して `extra` だけ足す構成（移植したプロジェクトに多い）では version が `app.json` に
+  あるため、`app.json` も起動条件に入れてある。直前のコミットも同じ規則で読むので、version を
+  `app.config.*` から `app.json` へ移しただけなら値が同じで提出しない。
   `expo.version` より前に `version:` というキーを持つ別のオブジェクト（プラグインの設定等）を
   置くと、そちらを拾うので避ける
 - **buildNumber / versionCode は手で管理しない。** `eas.json` の `appVersionSource: remote` と
@@ -738,7 +742,8 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 version を上げる変更は、他の変更と同じ経路で `production` に入れる。
 
 1. `chore/bump-mobile-<バージョン>` を切り（切り方は他の作業ブランチと同じ →「作業ブランチの切り方」）、
-   `apps/mobile/app.config.ts`（`.js` の派生ではそちら）の `version` を上げる
+   `apps/mobile/app.config.ts`（`.js` の派生ではそちら。`app.json` から継承している場合は `app.json` の
+   `expo.version`）の `version` を上げる
 2. `release/*` へ PR でマージする（`release/*` への直接コミットは禁止）。この時点では
    何も提出されない — ワークフローが見るのは `production` への push だけ
 3. `release/*` → `production` の PR をマージすると、Web のデプロイ（`deploy.yml`）と並んで
