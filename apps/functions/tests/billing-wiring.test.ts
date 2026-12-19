@@ -182,4 +182,36 @@ describe('billing の配線', () => {
       'sk_test_staging'
     )
   })
+  // 回帰: Auth は全環境で 1 つなので、staging でクレームを書くとテストの購入で
+  // 本番のルールが通る（逆に staging の解約が本番の有料会員のクレームを消す）
+  it('SYNC_SUBSCRIPTION_CLAIMS は production でだけ効く', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { getBilling } = await import('../src/lib/billing')
+
+    vi.stubEnv('SYNC_SUBSCRIPTION_CLAIMS', 'true')
+
+    try {
+      await getBilling('production')
+      expect(passed.config?.syncClaims).toBe(true)
+
+      for (const env of ['staging', 'develop'] as const) {
+        passed.config = undefined
+        await getBilling(env)
+        expect(passed.config?.syncClaims).toBe(false)
+      }
+
+      expect(warn).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllEnvs()
+      warn.mockRestore()
+    }
+  })
+
+  it('SYNC_SUBSCRIPTION_CLAIMS が true 以外なら production でも同期しない', async () => {
+    const { shouldSyncClaims } = await import('../src/lib/billing')
+
+    expect(shouldSyncClaims('production', undefined)).toBe(false)
+    expect(shouldSyncClaims('production', '')).toBe(false)
+    expect(shouldSyncClaims('production', 'TRUE')).toBe(false)
+  })
 })

@@ -65,7 +65,8 @@ yarn format
 - `STRIPE_SUCCESS_URL` / `STRIPE_CANCEL_URL` / `STRIPE_PORTAL_RETURN_URL` — 戻り先を
   サーバー側で固定する（オープンリダイレクト防止）
 - `SYNC_SUBSCRIPTION_CLAIMS` — セキュリティルールから
-  `request.auth.token.subscriptionActive` を使う場合のみ `true`
+  `request.auth.token.subscriptionActive` を使う場合のみ、`.env.production` でだけ `true`
+  （Auth が全環境で共通なので、他の環境で書くとテストの購入で本番の権利になる）
 - `STRIPE_ALLOW_TEST_MODE` / `REVENUECAT_ALLOW_SANDBOX` — テストモード / Sandbox の
   Webhook を適用するか。**既定は適用しない**ので、テストキーで動かす環境では `true`。
   本番では空のままにする

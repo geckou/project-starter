@@ -543,7 +543,9 @@ if (isSubscriptionActive(user.subscription)) {
 - **購入可能な price はサーバー側の許可リスト**（`STRIPE_PRICE_IDS`）で検証する
 - **ルールから権利状態を参照したい場合のみ** `SYNC_SUBSCRIPTION_CLAIMS=true` を設定する。
   Webhook が Firebase Auth のカスタムクレームにも同期し、`request.auth.token.subscriptionActive`
-  で判定できるようになる（デフォルトは無効。画面の表示制御だけなら Firestore を読めば足りる）
+  で判定できるようになる（デフォルトは無効。画面の表示制御だけなら Firestore を読めば足りる）。
+  **production でだけ効く** — Auth は全環境で共通なので、develop / staging で同期すると
+  テストモードの購入で本番の権利が付く（`yarn env:*` が止め、Functions も無視する）
 - **Checkout の戻り先 URL は環境変数で固定**（クライアント入力を使うとオープンリダイレクトになる）
 
 <!-- layer:billing:end -->

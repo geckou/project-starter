@@ -432,9 +432,17 @@ Firestore やStorage の**ルールで課金状態を条件にしたい場合**�
 カスタムクレームへの同期を有効にする。
 
 ```bash
-# ルートの .env.<環境名>（apps/functions/.env は yarn env:* が生成する）
+# ルートの .env.production（apps/functions/.env は yarn env:* が生成する）
 SYNC_SUBSCRIPTION_CLAIMS=true
 ```
+
+**production でだけ有効にする。** カスタムクレームは Firebase Auth に書かれ、Auth は全環境で
+1 つ。develop / staging はテストモード / Sandbox の購入を適用するので、そこで同期すると
+テストカードの購入で本番のルールが通る（staging での解約が本番の有料会員のクレームを消す
+逆向きも起きる）。`yarn env:<環境名>` は production 以外の `true` をエラーで止め、
+Functions も production 以外では無視する（`shouldSyncClaims`）。そのため develop / staging では
+クレームを使う条件は常に拒否になる。有料機能を staging で試すなら、ルールの代わりに
+`users/{uid}.subscription` を読む `get()` で判定する。
 
 有効にすると Webhook が権利状態をカスタムクレームにも書くので、
 ルールから Firestore の `get()` なしで参照できる（読み取りコストがかからない）。
