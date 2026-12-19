@@ -24,6 +24,7 @@ ALLOW_MISSING='
 apps/functions/.env
 apps/functions/.secret.local
 apps/mobile/.env.local
+apps/mobile/google-services.json
 apps/web/.env
 apps/web/.env.development.local
 apps/web/.env.production.local
