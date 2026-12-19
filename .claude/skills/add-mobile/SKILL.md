@@ -59,14 +59,21 @@ cd apps/mobile && npx eas-cli@latest init                         # EAS プロ�
 
 - `eas init` が発行する `projectId` を `app.config.ts` の `extra.eas.projectId` に入れる
   （プッシュ通知が参照する）
-- ビルドプロファイルは `apps/mobile/eas.json`。develop / staging / production の
-  どの環境を向くかは `EXPO_PUBLIC_API_BASE_URL` で切り替える
+- ビルドプロファイルは `apps/mobile/eas.json`。各プロファイルの `environment` が読む EAS の
+  Environment Variables の組を決め、どの環境のバックエンドを向くかはその組に入れる値
+  （`EXPO_PUBLIC_API_BASE_URL` ほか）で決まる。**EAS には `apps/mobile/.env.local` が届かない**ので、
+  Mobile 用の値は EAS に登録する（一覧は `.claude/docs/architecture.md`「EAS ビルドに値を届ける」）
 
 ### 2-3. Firebase（Expo 側）
 
 Expo は `NEXT_PUBLIC_*` ではなく `FIREBASE_*` を `app.config.ts` の `extra` 経由で読む。
 `.env.<環境名>` に両方を入れること。ネイティブアプリを Firebase コンソールに登録し、
 必要なら `google-services.json` / `GoogleService-Info.plist` を追加する。
+
+`google-services.json`（Android のプッシュ通知に要る）は `.gitignore` で除外されるので、手元は
+`apps/mobile/google-services.json` に置き、EAS には File 型の変数 `GOOGLE_SERVICES_JSON` として
+登録する（`app.config.ts` の `googleServicesFile()` が読む）。**`android.package` を変えたら
+Firebase に新しいパッケージ名のアプリを足してファイルを取り直す。**
 
 ### 2-4. プッシュ通知・ストア
 

@@ -1,3 +1,6 @@
+import { existsSync } from 'fs'
+import { join } from 'path'
+
 import type { ExpoConfig } from 'expo/config'
 
 type Plugins = NonNullable<ExpoConfig['plugins']>
@@ -28,6 +31,30 @@ export function sentryPlugins(
   // organization / project は秘密ではないので props でも渡す（渡さないとプラグインが
   // 「Missing config」の警告を出す）。トークンは渡さない（環境変数から読まれる）
   return [['@sentry/react-native/expo', { organization, project }]]
+}
+
+const LOCAL_GOOGLE_SERVICES_FILE = './google-services.json'
+
+/**
+ * Android の `googleServicesFile`（FCM の設定。プッシュ通知のトークン取得に要る）。
+ *
+ * `google-services.json` は `.gitignore`（`**\/google*.json`）で除外されるので、EAS の
+ * アップロードに入らない。EAS では File 型の Environment Variable `GOOGLE_SERVICES_JSON` に
+ * 登録し、ビルド中に置かれるファイルのパスを受け取る。手元は `apps/mobile/google-services.json`。
+ * どちらも無ければ設定しない（無いファイルを指すと prebuild が落ちるため）。
+ *
+ * `android.package` を変えたら、Firebase に新しいパッケージ名のアプリを足して
+ * ファイルを取り直す（ファイルの中にパッケージ名が入っており、一致しないとビルドが落ちる）。
+ */
+export function googleServicesFile(
+  env: Record<string, string | undefined>,
+  exists: (path: string) => boolean
+): string | undefined {
+  if (env.GOOGLE_SERVICES_JSON) return env.GOOGLE_SERVICES_JSON
+
+  return exists(LOCAL_GOOGLE_SERVICES_FILE)
+    ? LOCAL_GOOGLE_SERVICES_FILE
+    : undefined
 }
 
 function isSentryInstalled(): boolean {
@@ -66,6 +93,9 @@ const config: ExpoConfig = {
       backgroundColor: '#ffffff',
     },
     package: 'com.geckou.app',
+    googleServicesFile: googleServicesFile(process.env, (file) =>
+      existsSync(join(__dirname, file))
+    ),
   },
   plugins: ['expo-router', ...sentryPlugins(process.env, isSentryInstalled())],
   experiments: {
