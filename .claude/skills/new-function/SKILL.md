@@ -64,13 +64,16 @@ app.post('/endpoint-name', requireAuth, async (req, res) => {
 ```typescript
 // apps/functions/src/scheduled.ts
 import { onSchedule } from 'firebase-functions/v2/scheduler'
-import { getFirestore } from 'firebase-admin/firestore'
+
+import { getDb } from './lib/firestore'
 
 // api.ts と同じく region を asia-northeast1 に揃える
 export const dailyCleanup = onSchedule(
   { schedule: 'every day 03:00', timeZone: 'Asia/Tokyo', region: 'asia-northeast1' },
   async () => {
-    const db = getFirestore()
+    // スケジュール関数は production のデプロイでだけ配られるので (default) を指すが、
+    // getFirestore() を直接呼ばない規約に揃える
+    const db = getDb()
     // クリーンアップ処理
   }
 )
