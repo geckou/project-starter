@@ -187,17 +187,21 @@ describe('billing の配線', () => {
   it('SYNC_SUBSCRIPTION_CLAIMS は production でだけ効く', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { getBilling } = await import('../src/lib/billing')
+    // 下で undefined を代入するため、そのまま読むと TS は never に narrow する
+    // （実際に書くのは vi.mock のファクトリなので推論では追えない）
+    const syncClaims = () =>
+      (passed.config as Record<string, unknown> | undefined)?.syncClaims
 
     vi.stubEnv('SYNC_SUBSCRIPTION_CLAIMS', 'true')
 
     try {
       await getBilling('production')
-      expect(passed.config?.syncClaims).toBe(true)
+      expect(syncClaims()).toBe(true)
 
       for (const env of ['staging', 'develop'] as const) {
         passed.config = undefined
         await getBilling(env)
-        expect(passed.config?.syncClaims).toBe(false)
+        expect(syncClaims()).toBe(false)
       }
 
       expect(warn).toHaveBeenCalled()
