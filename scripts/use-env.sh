@@ -192,6 +192,17 @@ if [ "${ENV}" != "production" ]; then
   esac
 fi
 
+# カスタムクレームは Firebase Auth に書かれ、Auth は全環境で 1 つ。production 以外で
+# 同期すると、テストモードの購入で本番のルールが通る。Functions 側も production 以外では
+# 同期しない（apps/functions/src/lib/billing.ts の shouldSyncClaims）が、設定の誤りとして
+# ここで止める
+if [ "${ENV}" != "production" ] && [ "$(read_env_value SYNC_SUBSCRIPTION_CLAIMS)" = "true" ]; then
+  echo "[error] .env.${ENV} で SYNC_SUBSCRIPTION_CLAIMS=true になっています"
+  echo "  カスタムクレームは全環境で共通の Auth に書かれ、テストの購入で本番の権利が付きます。"
+  echo "  production 以外では空にしてください。"
+  exit 1
+fi
+
 if [ "${ENV}" = "production" ]; then
   case "${STRIPE_KEY}" in
     sk_test_* | rk_test_*)

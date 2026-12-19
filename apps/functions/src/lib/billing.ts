@@ -106,6 +106,29 @@ function getAllowedPriceIds(): string[] {
     .filter((priceId) => priceId !== '')
 }
 
+/**
+ * 権利状態をカスタムクレームへ同期するか。**production でだけ同期する。**
+ *
+ * Firebase Auth は全環境で 1 つ（相乗り構成）なので、カスタムクレームも全環境で共有される。
+ * develop / staging はテストモード / Sandbox の購入を適用する（STRIPE_ALLOW_TEST_MODE /
+ * REVENUECAT_ALLOW_SANDBOX）ため、そこでクレームを書くと、テストカードの購入で
+ * 本番のルールが通るようになる（逆に staging での解約が本番の有料会員のクレームを消す）。
+ * production 以外で SYNC_SUBSCRIPTION_CLAIMS=true が来ても同期せず、警告だけ出す
+ */
+export function shouldSyncClaims(
+  env: FunctionEnvironment,
+  value: string | undefined
+): boolean {
+  if (value !== 'true') return false
+  if (env === 'production') return true
+
+  console.warn(
+    `[billing] ${env} では SYNC_SUBSCRIPTION_CLAIMS を無視します（Auth が全環境で共通のため、本番の権利になる）`
+  )
+
+  return false
+}
+
 /** getBilling が参照する env 一式。テストでの差し替えをキャッシュ無効化で拾う */
 const BILLING_ENV_KEYS = [
   'STRIPE_SECRET_KEY',
@@ -195,7 +218,7 @@ export async function getBilling(
           allowSandbox: process.env.REVENUECAT_ALLOW_SANDBOX === 'true',
         }
       : undefined,
-    syncClaims: process.env.SYNC_SUBSCRIPTION_CLAIMS === 'true',
+    syncClaims: shouldSyncClaims(env, process.env.SYNC_SUBSCRIPTION_CLAIMS),
     onSubscriptionUpgraded,
     onSubscriptionDowngraded,
   })
