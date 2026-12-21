@@ -32,6 +32,7 @@ apps/web/.env.production
 apps/web/src/middleware.ts
 apps/web/tests/middleware.test.ts
 .claude/docs/roadmap-archive.md
+.claude/docs/judgments.md
 packages/shared/dist/
 scripts/project-env-keys.sh
 '
