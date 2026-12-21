@@ -12,6 +12,9 @@ set -u
 #   2. 行末の // コメント、'https://…' の // は残す
 #   3. 1 行で書いた .js（#410）、runtimeVersion 等の別のキーを拾わない
 #   4. コメントの中の version は拾わない
+#   5. 中の行が * で始まらない複数行コメントの中身も読み飛ばす（#430）
+#   6. /* と // は先に現れた方をコメントの始まりとみなす
+#   7. 文字列（' " `）と正規表現リテラルの中の /* や // はコメントとみなさない
 
 cd "$(dirname "$0")/.."
 WORKFLOW=.github/workflows/mobile-release.yml
@@ -46,10 +49,10 @@ check() {
   actual=$(printf '%s\n' "$input" | version_line)
   if [ "$actual" = "$expected" ]; then
     passed=$((passed + 1))
-    echo "  [ok] ${input} => '${actual}'"
+    echo "  [ok] ${input//$'\n'/⏎} => '${actual}'"
   else
     failed=$((failed + 1))
-    echo "  [NG] ${input} => '${actual}'（期待: '${expected}'）"
+    echo "  [NG] ${input//$'\n'/⏎} => '${actual}'（期待: '${expected}'）"
   fi
 }
 
@@ -63,8 +66,41 @@ check "module.exports = { expo: { version: '1.0.0' } }" '1.0.0'
 check "  runtimeVersion: '3', version: '1.2.0'" '1.2.0'
 check '  "version": "3.0.0",' '3.0.0'
 check "  // version: '9.9.9'" ''
-check " * version: '9.9.9'" ''
 check "  runtimeVersion: '3'" ''
+
+# 複数行コメント（#430）
+check $'/* multi\n version: \'9.9.9\'\n */\nversion: \'1.0.5\'' '1.0.5'
+check $'/*\n  note\n */ version: \'2.1.0\'' '2.1.0'
+check $'/**\n * version: \'9.9.9\'\n */\nexport default { version: \'2.2.0\' }' '2.2.0'
+check $'/* unclosed\n version: \'9.9.9\'' ''
+
+# /* と // の前後
+check "/* a // b */ version: '1.8.0'" '1.8.0'
+check $'  // c /* d\n  version: \'1.7.0\'' '1.7.0'
+check "/* a */// version: '9.9.9'" ''
+
+# 文字列の中の /* や //（* で始まる行の中身を拾わないことは、上の /** のケースが担う）
+check $'  assetBundlePatterns: [\'**/*\'],\n  version: \'1.2.3\'' '1.2.3'
+check $'  files: "assets/*",\n  version: \'1.2.4\'' '1.2.4'
+check "  name: 'see //foo', version: '1.3.0'" '1.3.0'
+check $'  name: \'it\\\'s /*\',\n  version: \'1.9.1\'' '1.9.1'
+check $'  description: `a\n/* b`,\n  version: \'1.9.2\'' '1.9.2'
+
+# 正規表現リテラルの中の /* や `（割り算の / は正規表現とみなさない）
+check $'const base = process.env.URL.replace(/\\/*$/, \'\')\nexport default { version: \'1.0.0\' }' '1.0.0'
+check $'const re = /[/*]/\nexport default { version: \'1.0.1\' }' '1.0.1'
+check $'const re = /`/\n// version: \'9.9.9\'\nexport default { version: \'1.0.2\' }' '1.0.2'
+check "const half = width / 2 /* c */, version = { version: '1.0.3' }" '1.0.3'
+check $'const half = height! / 2 // version: \'9.9.9\'\nexport default { version: \'1.0.4\' }' '1.0.4'
+check $'const h = i++ / 2 // version: \'9.9.9\'\nexport default { version: \'1.0.5\' }' '1.0.5'
+check $'const ratio = width\n  / height // version: \'9.9.9\'\nexport default { version: \'1.0.6\' }' '1.0.6'
+check "const h = n! / 2, sep = '/', url = 'https://x.dev', version = { version: '1.0.7' }" '1.0.7'
+check $'function isUrl(s) { return /\\/*$/.test(s) }\nexport default { version: \'1.0.8\' }' '1.0.8'
+check $'const ok = !/\\/*$/.test(s)\nexport default { version: \'1.0.9\' }' '1.0.9'
+check $'function valid(s) { return !/[/*]/.test(s) }\nexport default { version: \'1.1.0\' }' '1.1.0'
+check $'function f(s) { if (a) x(); else return /[/*]/.test(s) }\nexport default { version: \'1.1.1\' }' '1.1.1'
+check $'function f(s) { return\n  /[/*]/.test(s) }\nexport default { version: \'1.1.2\' }' '1.1.2'
+check $'const t = a.b! / 2 // version: \'9.9.9\'\nexport default { version: \'1.1.3\' }' '1.1.3'
 
 echo ""
 echo "passed: ${passed}, failed: ${failed}"
