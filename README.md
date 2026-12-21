@@ -129,7 +129,7 @@ project-starter/
 │   │   ├── pre-git-guard.sh     # ブランチ名・分岐元・コミットメッセージを実行前に検証
 │   │   ├── stop-dod-check.sh    # 終了時に DoD（type-check / lint / test）を自動実行
 │   │   └── ...
-│   ├── skills/                  # スラッシュコマンド（/next /review /questions 等）
+│   ├── skills/                  # スラッシュコマンド（/next /review /check-behavior /questions 等）
 │   ├── docs/                    # プロダクトのドキュメント
 │   │   ├── planning.md          # 企画書
 │   │   ├── spec.md              # 仕様書（技術仕様の正）
@@ -346,6 +346,7 @@ PR は DoD（type-check / lint / test）とセルフレビュー（`/review`）�
 | 仕様を変えたい | 「XX の仕様を YY に変えたい。仕様書から直して」 |
 | バグを直したい | 「XX すると ZZ になる。`/troubleshoot` して」 |
 | コードレビュー | 「`/review` でこのブランチを見て」 |
+| 動作確認 | 「`/check-behavior` でこのブランチを動かして判断して」（OK / NG と理由が返る。返した判断は次回の判断材料になる） |
 | 溜まった確認事項に答える | 「`/questions`」（空き時間にまとめて答える） |
 | 切り出した Issue を消化する | 「`/next`」（未着手機能と open な Issue から選ぶ） |
 | セッションを終える | 「今日はここまで。`/wrap-up` して」 |

@@ -6,6 +6,10 @@
 
 <!-- roadmap.md の機能名 / Issue 番号（Closes #xx） -->
 
+## 動作確認
+
+<!-- 画面や挙動が変わる PR は /check-behavior の結果（OK / NG と理由）を貼る。該当しなければ「N/A」 -->
+
 ## チェックリスト（Definition of Done）
 
 - [ ] `yarn type-check` / `yarn lint` / `yarn test` が通る

@@ -48,6 +48,8 @@ description: セッション終了処理（ロードマップ引き継ぎ・フ�
 - 判定が機械的に書けるもの → Hook にする（`.claude/hooks/` + `.claude/settings.json`。テストも足す）
 - 手順が長いもの → スキルにする（`/new-skill`）
 - どちらでもない「守るべき考え方」→ CLAUDE.md の該当セクションに 1〜2 行で足す
+- `/check-behavior` の結果にユーザーが返した OK / NG と理由 → `.claude/docs/judgments.md` に追記する
+  （書き方は `/check-behavior` の手順 7。こちらの判定と違ったものは必ず残す）
 
 いずれも**ユーザーに反映先を伝える**。判断が要る変更（フックを弱める等）はキューへ積む。
 
