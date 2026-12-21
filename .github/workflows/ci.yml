@@ -166,6 +166,13 @@ jobs:
         if: steps.changes.outputs.code == 'true' && hashFiles('scripts/test-env-distribution.sh') != ''
         run: bash scripts/test-env-distribution.sh
 
+      # mobile-release.yml が app.config.ts / .js から version を読む関数の回帰テスト。
+      # 読み違えると version を上げても提出がスキップされる（#427）。mobile 層を
+      # 外した構成ではスクリプトごと無くなる
+      - name: Mobile Release Version Test
+        if: steps.changes.outputs.code == 'true' && hashFiles('scripts/test-mobile-release-version.sh') != ''
+        run: bash scripts/test-mobile-release-version.sh
+
       # packages/* の version が、それを参照するワークスペースのレンジを
       # 満たしているか。満たしていないと yarn が npm の旧版を落としてきて、
       # ローカルの変更が使われないまま lint も type-check も通ってしまう
