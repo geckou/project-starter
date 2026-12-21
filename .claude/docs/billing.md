@@ -461,6 +461,8 @@ match /premium_items/{itemId} {
 `apps/functions/src/lib/entitlement-hooks.ts` を編集する:
 
 ```typescript
+import type { Subscription } from '@geckou/shared'
+
 import { getDb } from './firestore'
 
 export async function onSubscriptionDowngraded(
