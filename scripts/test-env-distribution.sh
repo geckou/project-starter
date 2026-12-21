@@ -696,14 +696,19 @@ if grep -q 'read_env_value SYNC_SUBSCRIPTION_CLAIMS' "$REPO/scripts/use-env.sh";
   echo ""
   echo "[10] カスタムクレームの同期は production 以外で止める（billing 層のみ）"
 
-  printf 'SYNC_SUBSCRIPTION_CLAIMS=true\n' >"$WORK/.env.staging"
+  for env_name in staging develop; do
+    printf 'SYNC_SUBSCRIPTION_CLAIMS=true\n' >"$WORK/.env.${env_name}"
 
-  if run_use_env staging; then
-    fail "staging で SYNC_SUBSCRIPTION_CLAIMS=true が通った（Auth が共通なので本番の権利になる）" \
-      "$(cat "$WORK/use-env.log")"
-  else
-    pass "staging で SYNC_SUBSCRIPTION_CLAIMS=true なら止める"
-  fi
+    # 止まったこと自体ではなく、このガードで止まったことを見る（別の理由で落ちても緑にしない）
+    if run_use_env "$env_name"; then
+      fail "${env_name} で SYNC_SUBSCRIPTION_CLAIMS=true が通った（Auth が共通なので本番の権利になる）" \
+        "$(cat "$WORK/use-env.log")"
+    elif grep -q "SYNC_SUBSCRIPTION_CLAIMS=true になっています" "$WORK/use-env.log"; then
+      pass "${env_name} で SYNC_SUBSCRIPTION_CLAIMS=true なら止める"
+    else
+      fail "${env_name} で別の理由で止まった" "$(cat "$WORK/use-env.log")"
+    fi
+  done
 
   printf 'SYNC_SUBSCRIPTION_CLAIMS=true\n' >"$WORK/.env.production"
 

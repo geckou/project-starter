@@ -448,6 +448,17 @@ Auth が共通なので develop / staging のルールでも見える。つま�
 その環境の購読状態で判定したいなら、ルールの `get()` でその環境のデータベースの
 `users/{uid}.subscription` を読む。
 
+- **以前 develop / staging で `true` にしていたなら、付いたクレームが残っている。** 止めるのは
+  これからの書き込みだけなので、テストの購入で付いた `subscriptionActive: true` は、そのユーザーの
+  本番の Webhook が次に届くまで本番のルールを通る。該当ユーザーのクレームを Admin SDK の
+  `setCustomUserClaims` で消すか、本番の購読状態から付け直す
+- **CI の env も直す。** `deploy.yml` は Secrets の `ENV_FILE_STAGING` から `.env.staging` を作って
+  `use-env.sh` を通すので、そこに `SYNC_SUBSCRIPTION_CLAIMS=true` が残っていると staging の
+  デプロイが止まる
+- **ローカルのエミュレーターで確かめるなら** `apps/functions/.env.local` に
+  `SYNC_SUBSCRIPTION_CLAIMS=true` を書く（Functions エミュレーターが読む。`yarn env:*` は
+  このファイルを作らない）。エミュレーターの `api` は production として動く
+
 有効にすると Webhook が権利状態をカスタムクレームにも書くので、
 ルールから Firestore の `get()` なしで参照できる（読み取りコストがかからない）。
 
@@ -531,7 +542,7 @@ yarn test:rules  # Firestore / Storage ルール（要 Firebase エミュレー�
 - [ ] `spec.md` のデータモデルに `users.subscription` を記載した
 - [ ] 権利判定を `isSubscriptionActive` 経由にした（`status === 'active'` の直接判定が残っていない）
 - [ ] `onSubscriptionDowngraded` に後始末を実装した（不要ならその判断を記録した）
-- [ ] ルールで課金状態を使うなら `SYNC_SUBSCRIPTION_CLAIMS=true` を設定し、購入完了画面で `refreshEntitlement()` を呼んでいる
+- [ ] ルールで課金状態を使うなら `.env.production` でだけ `SYNC_SUBSCRIPTION_CLAIMS=true` を設定し、購入完了画面で `refreshEntitlement()` を呼んでいる
 - [ ] 特定商取引法に基づく表記を用意した（日本で有料提供する場合）
 - [ ] 開発・検証環境がテストキー（`sk_test_`）を使い、`STRIPE_ALLOW_TEST_MODE=true` を設定した
       （設定しないと Stripe Webhook が無視される）
@@ -565,5 +576,5 @@ yarn test:rules  # Firestore / Storage ルール（要 Firebase エミュレー�
 | テストモードで購入しても反映されない（ログに `Ignored Stripe test-mode event`） | `STRIPE_ALLOW_TEST_MODE=true` を設定していない。既定ではテストモードのイベントを適用しない |
 | Sandbox で購入しても反映されない（ログに `Ignored RevenueCat SANDBOX event`） | `REVENUECAT_ALLOW_SANDBOX=true` を設定していない。既定では Sandbox のイベントを適用しない |
 | Restore（移行）後に移動先のユーザーが未購読のまま | `revenuecat.fetchSubscriber` が未配線。`TRANSFER` は移動元を失効させるだけで、移動先の権利はペイロードに乗らない |
-| ルールで `subscriptionActive` が常に未定義で全員弾かれる | `SYNC_SUBSCRIPTION_CLAIMS=true` を設定していない。デフォルトは無効 |
+| ルールで `subscriptionActive` が常に未定義で全員弾かれる | `SYNC_SUBSCRIPTION_CLAIMS=true` を設定していない（デフォルトは無効）。production 以外では設定しても同期しないので、develop / staging では本番で付いたクレームしか見えない |
 | ルールで弾かれる / 通ってしまう | カスタムクレームが古い。`refreshEntitlement()`（`getIdToken(true)`）で更新する |

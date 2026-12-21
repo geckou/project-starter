@@ -204,7 +204,12 @@ describe('billing の配線', () => {
         expect(syncClaims()).toBe(false)
       }
 
-      expect(warn).toHaveBeenCalled()
+      // 環境ごとに 1 回ずつ。片方だけで出ても通らないよう、環境名まで見る
+      expect(warn).toHaveBeenCalledTimes(2)
+      expect(warn.mock.calls.map((call) => String(call[0]))).toEqual([
+        expect.stringContaining('staging'),
+        expect.stringContaining('develop'),
+      ])
     } finally {
       vi.unstubAllEnvs()
       warn.mockRestore()
