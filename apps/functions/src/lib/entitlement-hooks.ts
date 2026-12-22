@@ -36,6 +36,10 @@ export async function onSubscriptionUpgraded(
  * - 有料プランで作った項目を無効化する（削除ではなく enabled: false が安全）
  * - 無料プランの上限を超えた分を、更新日の新しい順に残して整理する
  * - 有料機能で生成したファイルを Storage から削除する
+ *
+ * Firestore は `getFirestore()` ではなく `./firestore` の `getDb()` で取る。このフックは
+ * develop-api / staging-api の Webhook でも呼ばれ、引数なしの `getFirestore()` は常に本番の
+ * (default) を返す。Auth は全環境で共通なので、staging の解約で本番のデータを消してしまう
  */
 export async function onSubscriptionDowngraded(
   uid: string,

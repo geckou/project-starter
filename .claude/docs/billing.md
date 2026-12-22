@@ -461,11 +461,18 @@ match /premium_items/{itemId} {
 `apps/functions/src/lib/entitlement-hooks.ts` を編集する:
 
 ```typescript
+import type { Subscription } from '@geckou/shared'
+
+import { getDb } from './firestore'
+
 export async function onSubscriptionDowngraded(
   uid: string,
   subscription: Subscription
 ): Promise<void> {
-  const db = getFirestore()
+  // getFirestore() ではなく getDb()。このフックは develop-api / staging-api の Webhook でも
+  // 呼ばれ、引数なしの getFirestore() は常に本番の (default) を返す。Auth は全環境で
+  // 共通なので uid も本番と同じで、staging の解約で本番のデータを消してしまう
+  const db = getDb()
   const snapshot = await db.collection('items').where('uid', '==', uid).get()
 
   // 一括で無効化（削除ではなく enabled: false のほうが復帰時に安全）
