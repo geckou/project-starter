@@ -721,8 +721,11 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
    cd apps/mobile && npx eas-cli@latest build --profile production --platform all --auto-submit
    ```
 
-3. **`EXPO_TOKEN` を登録する。** expo.dev の Access tokens で発行し（個人のトークンではなく
-   Robot user のものを推奨）、リポジトリの Secrets に入れる。ワークフローが使う秘密はこれだけ
+3. **アプリが読む値を EAS の `production` 環境に登録する。** `apps/mobile/.env.local` は EAS に
+   届かないので、登録しないと起動直後に落ちるアプリがそのままストアへ出る。一覧は
+   `.claude/docs/architecture.md`「EAS ビルドに値を届ける」
+4. **`EXPO_TOKEN` を登録する。** expo.dev の Access tokens で発行し（個人のトークンではなく
+   Robot user のものを推奨）、リポジトリの Secrets に入れる。GitHub 側に置く秘密はこれだけ
 
    ```bash
    gh secret set EXPO_TOKEN
@@ -730,7 +733,7 @@ eas build --profile production --platform <ios|android|all> --auto-submit --no-w
 
    未登録の間は、warning を出してスキップする（失敗にはしない）
 
-4. **片方のプラットフォームだけ自動で出すなら** Variables に `RELEASE_PLATFORM`（`ios` / `android` /
+5. **片方のプラットフォームだけ自動で出すなら** Variables に `RELEASE_PLATFORM`（`ios` / `android` /
    `all`。既定は `all`）を登録する。Play Console にアプリがまだ無いと EAS Submit が失敗するので、
    iOS だけ先に出す場合に使う。ワークフローのファイルは Template Sync の対象なので、書き換えずに
    Variables で切り替える

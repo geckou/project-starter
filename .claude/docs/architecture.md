@@ -384,6 +384,52 @@ Auth しか要らないページに Firestore SDK が乗らないようにする
 | Mobile受信 | `apps/mobile/src/lib/push-notifications.ts`    | 権限リクエスト・トークン取得  |
 | Server送信 | `apps/functions/src/lib/push-notifications.ts` | FCM 経由で通知送信            |
 
+## EAS ビルドに値を届ける
+
+**EAS のビルドには `apps/mobile/.env.local` が届かない。** `.gitignore` に入っているので
+アップロードされず、`use-env.sh` も通らない。届かないまま配布ビルドを作ると、`firebase.ts` は
+初期化をスキップして `auth` / `db` が `null` になり、`api-client.ts` は
+`EXPO_PUBLIC_API_BASE_URL` が無いので起動直後に `throw` する。
+
+`.env.<環境名>` の Mobile 用の値を、**EAS の Environment Variables に環境ごとに登録する**
+（expo.dev > プロジェクト > Environment variables、または `eas env:set`。古い eas-cli では `eas env:create`）。`eas.json` の各
+プロファイルは `environment` で読む組を決めている。どの環境のバックエンドに向けるかは、その組に
+入れる値で決まる。
+
+| EAS のプロファイル / 環境 | 入れる値の元 |
+| --- | --- |
+| `development` | `.env.develop` |
+| `preview` | `.env.staging` |
+| `production` | `.env.production` |
+
+| 変数 | 公開範囲 | 備考 |
+| --- | --- | --- |
+| `FIREBASE_API_KEY` ほか `FIREBASE_*` の 6 つ | Plain text | `app.config.ts` の `extra` が読む |
+| `FIRESTORE_DATABASE_ID` | Plain text | production は空（`(default)`） |
+| `EXPO_PUBLIC_API_BASE_URL` | Plain text | `develop-api` / `staging-api` / `api` |
+| `EXPO_PUBLIC_SENTRY_DSN` | Plain text | Sentry を使う場合 |
+| `SENTRY_AUTH_TOKEN` / `SENTRY_ORG` / `SENTRY_PROJECT` | 下記「ソースマップのアップロードに要る変数」 | 無いとソースマップを上げない |
+| `GOOGLE_SERVICES_JSON` | **File**（Secret） | 下記。Firebase は全環境で 1 プロジェクトなので、3 つの環境に同じファイルを登録する |
+
+<!-- layer:billing:start -->
+
+課金を使うなら `REVENUECAT_API_KEY_APPLE` / `REVENUECAT_API_KEY_GOOGLE`（Plain text）も足す。
+
+<!-- layer:billing:end -->
+
+**`google-services.json` も `.gitignore`（`**/google*.json`）で除外される。** EAS では File 型の
+変数 `GOOGLE_SERVICES_JSON` に登録する。`app.config.ts` の `googleServicesFile()` は、その変数が
+あればビルド中に置かれたファイルを、無ければ手元の `apps/mobile/google-services.json` を、
+どちらも無ければ何も指さない。無いと Android でプッシュ通知のトークン取得が失敗する。
+**`android.package` を変えたら、Firebase に新しいパッケージ名の Android アプリを足して
+ファイルを取り直し、EAS の変数も登録し直す**（ファイルにパッケージ名が入っており、一致しないと
+ビルドが落ちる）。
+
+`@geckou/shared` は `dist` を指す `exports` で解決されるが、`dist` も `.gitignore` にある。
+EAS は `turbo` の `^build` を通らないため、`apps/mobile/package.json` の
+`eas-build-post-install` が依存ワークスペースをビルドする。消すとバンドルが
+「モジュールが見つからない」で落ちる。
+
 <!-- layer:mobile:end -->
 
 ## エラー監視（Sentry）
