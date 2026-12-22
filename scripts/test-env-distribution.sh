@@ -18,6 +18,7 @@ set -u
 #   [7] デプロイ前チェックの next build も、退避した状態で走る
 #   [8] Firestore のデータベース ID が環境と食い違っていたら止める（firebase 層のみ）
 #   [9] scripts/project-env-keys.sh で派生が足したキーも配る
+#  [10] production 以外の SYNC_SUBSCRIPTION_CLAIMS=true を止める（billing 層のみ）
 #
 # 「ファイルが無いので grep が空振りして緑」を避けるため、内容を見る前に
 # 必ず存在を主張する。層を持たない構成では、その層のセクションごと飛ばす。
@@ -687,6 +688,35 @@ fi
 rm -f "$PROJECT_KEYS_FILE"
 if [ -f "$WORK/project-env-keys.sh.orig" ]; then
   mv "$WORK/project-env-keys.sh.orig" "$PROJECT_KEYS_FILE"
+fi
+
+# 課金のガードは billing 層を外した構成には無い。use-env.sh が値を読んでいるかで判定する
+# （層マーカーの文字列はここに書かない。[1] の上の注意を参照）
+if grep -q 'read_env_value SYNC_SUBSCRIPTION_CLAIMS' "$REPO/scripts/use-env.sh"; then
+  echo ""
+  echo "[10] カスタムクレームの同期は production 以外で止める（billing 層のみ）"
+
+  for env_name in staging develop; do
+    printf 'SYNC_SUBSCRIPTION_CLAIMS=true\n' >"$WORK/.env.${env_name}"
+
+    # 止まったこと自体ではなく、このガードで止まったことを見る（別の理由で落ちても緑にしない）
+    if run_use_env "$env_name"; then
+      fail "${env_name} で SYNC_SUBSCRIPTION_CLAIMS=true が通った（Auth が共通なので本番の権利になる）" \
+        "$(cat "$WORK/use-env.log")"
+    elif grep -q "SYNC_SUBSCRIPTION_CLAIMS=true になっています" "$WORK/use-env.log"; then
+      pass "${env_name} で SYNC_SUBSCRIPTION_CLAIMS=true なら止める"
+    else
+      fail "${env_name} で別の理由で止まった" "$(cat "$WORK/use-env.log")"
+    fi
+  done
+
+  printf 'SYNC_SUBSCRIPTION_CLAIMS=true\n' >"$WORK/.env.production"
+
+  if run_use_env production; then
+    pass "production では SYNC_SUBSCRIPTION_CLAIMS=true を通す"
+  else
+    fail "production の SYNC_SUBSCRIPTION_CLAIMS=true で止まった" "$(cat "$WORK/use-env.log")"
+  fi
 fi
 
 summarize

@@ -22,6 +22,7 @@ cd "$(dirname "$0")/.."
 # （apps/web/.env.production → .claude/docs/architecture.md）
 ALLOW_MISSING='
 apps/functions/.env
+apps/functions/.env.local
 apps/functions/.secret.local
 apps/mobile/.env.local
 apps/mobile/google-services.json
