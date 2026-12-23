@@ -1067,6 +1067,7 @@ gh api repos/{owner}/{repo}/rulesets \
 使えるプラン・組織設定でない場合は取り込みが失敗する（その場合は `.github/workflows/claude.yml`
 の auto-review だけで運用する。両方入れて二重にレビューさせてもよい）。auto-review だけの構成では
 Copilot のレビューが無いので、AI はマージまで進めず PR を出して止める（CLAUDE.md「止める条件」）。
+フックもマージを止めるので、リリースを含めて人が GitHub の画面でマージする。
 
 ## PR を出してからマージまで
 

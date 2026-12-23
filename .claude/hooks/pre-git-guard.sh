@@ -832,7 +832,7 @@ check_pr_merge() {
   _owner=${_slug%%/*}
   _name=${_slug#*/}
   _threads=$(gh "$@" graphql \
-    -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { totalCount nodes { isResolved isOutdated comments(first: 1) { totalCount nodes { author { __typename login } } } } } } } }' \
+    -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { totalCount nodes { isResolved isOutdated comments(first: 1) { totalCount nodes { databaseId author { __typename login } } } } } } } }' \
     -f owner="$_owner" -f name="$_name" -F number="$_number" 2>/dev/null) ||
     merge_ask 'レビューのスレッドを読めませんでした。'
   _thread_counts=$(printf '%s' "$_threads" | jq -r '
@@ -859,13 +859,20 @@ check_pr_merge() {
     merge_ask_later "PR #$_number に、人が始めた未解決のレビューのスレッドが $_human_threads 件あります（本人のコメントを含む）。"
   [ "$_fix_threads" = 0 ] ||
     merge_deny "PR #$_number に、resolve していない自動レビュー（Copilot など）の指摘が $_fix_threads 件あります。直した指摘なら resolve して実行し直してください。同意できない指摘なら理由を返信して resolve せずに残し、マージせずにユーザーへ伝えてください。"
-  # 最新レビューの行への指摘のうち、返信して残したもの（disputed）より多い分は、直して push
-  # せずに resolve したもの（未解決の bot のスレッドは disputed しか残っていない）
-  _review_comments=$(gh "$@" "repos/$_slug/pulls/$_number/reviews/$_review_id/comments?per_page=100" --jq 'length' 2>/dev/null) ||
+  # 最新レビューの行への指摘のうち、返信して残したスレッド（disputed）の始まりでないものは、
+  # 直して push せずに resolve したもの。スレッドの最初のコメントの id で照合する
+  _review_comment_ids=$(gh "$@" "repos/$_slug/pulls/$_number/reviews/$_review_id/comments?per_page=100" --jq '[.[].id]' 2>/dev/null) ||
     merge_ask 'Copilot のレビューの指摘を読めませんでした。'
-  case $_review_comments in (''|*[!0-9]*) merge_ask 'Copilot のレビューの指摘を読めませんでした。' ;; esac
-  [ "$_review_comments" -le "$_disputed_threads" ] ||
-    merge_deny "PR #$_number の Copilot の最新レビューに、返信して残したもの以外の指摘があります（$_review_comments 件中）。直して push し、もう一度レビューを依頼してください（指摘に同意できないなら、その判断はユーザーに。ユーザーが指摘を退けてスレッドを resolve した場合は、同じコミットのまま Copilot に再レビューを依頼する）。"
+  _review_comments=$(printf '%s' "$_review_comment_ids" | jq 'length' 2>/dev/null)
+  _disputed_ids=$(printf '%s' "$_threads" | jq -c '[.data.repository.pullRequest.reviewThreads.nodes[]
+      | select((.isResolved | not) and .comments.totalCount > 1
+          and ((.comments.nodes[0].author.__typename // "") != "User"))
+      | .comments.nodes[0].databaseId]' 2>/dev/null)
+  _undisputed=$(jq -n --argjson r "${_review_comment_ids:-null}" --argjson d "${_disputed_ids:-null}" \
+    'if ($r | type) == "array" and ($d | type) == "array" then [$r[] | select(. as $id | $d | index($id) | not)] | length else "x" end' 2>/dev/null)
+  case $_review_comments$_undisputed in (''|*[!0-9]*) merge_ask 'Copilot のレビューの指摘を読めませんでした。' ;; esac
+  [ "$_undisputed" = 0 ] ||
+    merge_deny "PR #$_number の Copilot の最新レビューに、返信して残したもの以外の指摘があります（$_review_comments 件中 $_undisputed 件）。直して push し、もう一度レビューを依頼してください（指摘に同意できないなら、その判断はユーザーに。ユーザーが指摘を退けてスレッドを resolve した場合は、同じコミットのまま Copilot に再レビューを依頼する）。"
   [ "$_disputed_threads" = 0 ] ||
     merge_ask "PR #$_number に、返信して残した（同意できなかった）自動レビューの指摘が $_disputed_threads 件あります。退けてよいかはユーザーが判断します（Copilot の総評はまだ確かめていない）。"
   [ "$_review_comments" = 0 ] ||
@@ -1041,8 +1048,8 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
   # mergePullRequest / enablePullRequestAutoMerge）
   # REST は書き込み（-X / --method が GET 以外、または -f / -F / --input でフィールドを渡して
   # gh が POST にするとき）だけを数え、マージ済みかを見る GET は通す
-  # 見るのはエンドポイント（api の後ろの最初の位置引数）と GraphQL の query だけ。返信の本文
-  # （-f body=…）にこれらの語があってもマージではない
+  # 見るのはエンドポイント（api の後ろの最初の位置引数）と、GraphQL のときの各語。返信の本文
+  # （REST の -f body=…）にこれらの語があってもマージではない
   function api_merge(from, to,   k, hit, method, fields, endpoint, t) {
     hit = 0; method = ""; fields = 0; endpoint = ""
     # api の語の位置から読む（呼び出し側によって from は gh のこともある）
@@ -1061,6 +1068,11 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       if (endpoint == "") endpoint = t
     }
     if (endpoint ~ /pulls\/[^\/]+\/(merge|ccr\/auto_merge)([?\/]|$)/) hit = 1
+    # GraphQL は query の渡し方（-f query=… / -fquery=… / --raw-field=query=… / --input）を問わず、
+    # どこかの語にマージの mutation があればマージとみなす
+    if (endpoint == "graphql")
+      for (k = from; k <= to; k++)
+        if (tokens[k] ~ /(mergePullRequest|enablePullRequestAutoMerge)/) return 1
     for (k = from; k <= to; k++) {
       if (tokens[k] == "-X" || tokens[k] == "--method") method = toupper(tokens[k + 1])
       else if (tokens[k] ~ /^(-X|--method=)/) { method = toupper(tokens[k]); sub(/^(-X|--METHOD=)/, "", method) }

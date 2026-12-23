@@ -2023,6 +2023,10 @@ thread() {
     '{isResolved: $r, isOutdated: $o, comments: {totalCount: $n, nodes: [{author: {__typename: $type, login: $login}}]}}'
 }
 COPILOT_THREAD=$(thread false false Copilot Bot 1)
+# thread_id <resolved> <outdated> <作成者> <種類> <コメント数> <最初のコメントの id>
+thread_id() {
+  thread "$1" "$2" "$3" "$4" "$5" | jq --argjson id "$6" '.comments.nodes[0].databaseId = $id'
+}
 
 GOOD_REVIEW='{"body":"<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\n**No open issues**"}'
 M="--match-head-commit $HEAD_SHA"
@@ -2249,7 +2253,7 @@ threads_json 1 "[$(thread false false Copilot Bot 2)]"
 run_merge 0 '返信して残した Copilot の指摘は ask' "gh pr merge 42 $M"
 expect '同意できなかった' '退けるかは人に回す'
 merge_reset
-threads_json 1 "[$(thread false false Copilot Bot 2)]"
+threads_json 1 "[$(thread_id false false Copilot Bot 2 1)]"
 FAKE_REVIEW_COMMENTS='[{"id":1}]'
 run_merge 0 '最新レビューの指摘に返信して残しただけなら、deny ではなく ask' "gh pr merge 42 $M"
 expect '同意できなかった' '退けるかを人に回す'
@@ -2403,14 +2407,25 @@ run_merge 0 '返信して残した指摘と人のスレッドが両方あれば�
 expect '同意できなかった' '返信して残した指摘を伝える'
 expect '人が始めた未解決' '人のスレッドも伝える'
 merge_reset
-threads_json 1 "[$(thread false false Copilot Bot 2)]"
+threads_json 1 "[$(thread_id false false Copilot Bot 2 1)]"
 FAKE_REVIEW_COMMENTS='[{"id":1},{"id":2}]'
 run_merge 2 '返信して残した指摘のほかに、push せずに resolve した指摘があれば止める（deny）' "gh pr merge 42 $M"
 expect '返信して残したもの以外' '直していない指摘を先に返す'
 merge_reset
+threads_json 1 "[$(thread_id false false Copilot Bot 2 99)]"
+FAKE_REVIEW_COMMENTS='[{"id":1}]'
+run_merge 2 '過去のレビューの返信して残した指摘では、最新の指摘を相殺しない（deny）' "gh pr merge 42 $M"
+expect '1 件中 1 件' 'id で照合する'
+merge_reset
 FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"Claude","name":"auto-review","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"Claude","name":"auto-review","status":"COMPLETED","conclusion":"SKIPPED","startedAt":"2026-12-23T02:00:00Z"}]')
 run_merge 2 '前の失敗が後からの SKIPPED に隠れない（deny）' "gh pr merge 42 $M"
 expect '緑でないチェック' 'SKIPPED より失敗を見る'
+merge_reset
+run_merge 2 '値一体型の --raw-field= でも GraphQL のマージを止める（deny）' "gh api graphql --raw-field='query=mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'"
+expect 'gh api' '値一体型も見る'
+merge_reset
+run_merge 2 '値一体型の -fquery= でも GraphQL のマージを止める（deny）' "gh api graphql -fquery='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'"
+expect 'gh api' '-fquery= も見る'
 merge_reset
 run_merge 0 'gh pr merge --help は止めない' 'gh pr merge --help'
 refute 'PR のマージを止めました' 'ヘルプはマージではない'

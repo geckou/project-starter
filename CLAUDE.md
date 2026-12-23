@@ -212,7 +212,8 @@ Renovate・Template Sync などの bot や、他の人が出した PR はその�
   残っている（gh が本人のアカウントで動くので、本人の行コメントも含む。人が始めたスレッドは、直しても
   Claude が resolve しない）、ルールセットの承認が要る、コンフリクト
   している、Copilot のレビューが来ない（Copilot code review を入れていない構成を含む）など、手順どおりに
-  進められない
+  進められない（Copilot code review を入れていない構成では、フックがマージを止めるので、リリースも含めて
+  人が GitHub の画面でマージする）
 - `gh` で PR を確かめられない環境（GitHub MCP しか無い、GraphQL が使えない Web / リモートセッション
   など）。マージの関門（`pre-git-guard.sh`）は Bash の `gh pr merge` にしか掛からないので、MCP のツールや
   REST の API ではマージしない
