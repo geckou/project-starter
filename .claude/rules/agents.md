@@ -58,7 +58,8 @@
 
 並べて動かすサブエージェントが同じ作業ツリーでファイルを書き換えたり、ブランチを切り替えたりすると、
 互いの変更を壊す。**ファイルを書き換えるサブエージェントは、`isolation: "worktree"` を指定して起動する**（サブエージェントの
-定義の frontmatter に `isolation: worktree` と書いてもよい）。Claude Code が `.claude/worktrees/` に専用の
+定義の frontmatter に `isolation: worktree` と書いてもよい。agent teams を有効にしているときは、名前を付けた
+起動が teammate になり frontmatter の指定が効かないので、起動のときに指定する）。Claude Code が `.claude/worktrees/` に専用の
 git worktree を作る（`.gitignore` に入れてある）。
 
 - 1 つの worktree・1 つのブランチを触るのは、1 つのサブエージェントだけ
