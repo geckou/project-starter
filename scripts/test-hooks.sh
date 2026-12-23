@@ -21,6 +21,9 @@ set -u
 
 cd "$(dirname "$0")/.."
 REPO=$(pwd -P)
+# CI（GitHub Actions）で走らせても、フックの判定は手元のセッションとして試す。
+# Actions 上でマージを止める分岐は、それを試すテストだけが GITHUB_ACTIONS=true を渡す
+unset GITHUB_ACTIONS
 HOOK=$REPO/.claude/hooks/pre-git-guard.sh
 
 # 構文が bash 3.2（macOS の /bin/sh）で通ることを先に見る。ここが壊れると
@@ -2049,7 +2052,7 @@ merge_reset() {
 
 # run_merge <期待する終了コード> <説明> <コマンド>
 run_merge() {
-  LAST_OUT=$(cd "$MERGE_REPO" && unset GH_REPO GH_HOST CLAUDE_PROJECT_DIR &&
+  LAST_OUT=$(cd "$MERGE_REPO" && unset GH_REPO GH_HOST CLAUDE_PROJECT_DIR GITHUB_ACTIONS &&
     jq -n --arg c "$3" '{tool_input:{command:$c}}' |
     PATH="$MERGE_BIN:$PATH" FAKE_MERGE_LOG=$MERGE_LOG FAKE_VIEW=$FAKE_VIEW \
       FAKE_REVIEWS=$FAKE_REVIEWS FAKE_REVIEW=$FAKE_REVIEW \
@@ -2740,6 +2743,16 @@ expect '読み取れませんでした' 'ANSI-C の引用を伝える'
 merge_reset
 run_merge 0 '置換の中の case は承認を求める（ask）' 'echo "$(case x in x) g""h pr merge 42 --admin;; esac)"'
 expect '読み取れませんでした' 'case を伝える'
+merge_reset
+LAST_OUT=$(cd "$MERGE_REPO" && unset GH_REPO GH_HOST CLAUDE_PROJECT_DIR &&
+  jq -n --arg c "gh pr merge 42 $M" '{tool_input:{command:$c}}' |
+  GITHUB_ACTIONS=true PATH="$MERGE_BIN:$PATH" FAKE_MERGE_LOG=$MERGE_LOG FAKE_VIEW=$FAKE_VIEW \
+    FAKE_REVIEWS=$FAKE_REVIEWS FAKE_REVIEW=$FAKE_REVIEW FAKE_REVIEW_COMMENTS=$FAKE_REVIEW_COMMENTS \
+    FAKE_THREADS=$FAKE_THREADS sh "$HOOK" 2>&1)
+status=$?
+if [ "$status" = 2 ]; then pass=$((pass + 1)); echo 'ok   [2] GitHub Actions 上ではマージしない（条件が揃っていても deny）'
+else fail=$((fail + 1)); printf 'FAIL [want 2 got %s] GitHub Actions 上のマージ\n     out: %s\n' "$status" "$LAST_OUT"; fi
+expect 'GitHub Actions 上のセッション' 'Actions 上で止める理由を伝える'
 merge_reset
 run_merge 2 'コマンド名が置換のマージは止める（Claude が直せるので deny）' "\$(echo gh) pr merge 42 $M"
 expect '読めない書き方' '置換のコマンド名を通さない'
