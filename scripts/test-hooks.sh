@@ -2676,6 +2676,71 @@ gh pr merge 1 --squash"
 merge_reset
 run_merge 0 'リダイレクト付きのマージ済みかの GET は通す' 'gh api "repos/o/r/pulls/$N/merge" 2>"$TMP/err" && echo merged'
 merge_reset
+run_merge 2 '引用しない heredoc の置換の中の \) で閉じを取り違えない（deny）' "cat <<EOF
+\$(printf '%s\n' \); gh pr merge 42 --admin)
+EOF"
+merge_reset
+run_merge 2 '値が変数の --author-email も止める（語分割で --admin になりうる・deny）' "gh pr merge 42 $M --author-email \$EMAIL"
+expect '読めない書き方' '変数の値を通さない'
+merge_reset
+run_merge 2 '= の形の値の変数も止める（deny）' "gh pr merge 42 $M --author-email=\$EMAIL"
+merge_reset
+run_merge 2 'PR の指定が変数でも止める（deny）' "gh pr merge \"\$N\" $M"
+merge_reset
+run_merge 2 '--disable-auto があっても変数は止める（deny）' 'gh pr merge 42 --disable-auto $X'
+merge_reset
+run_merge 2 'ブレース展開で --admin を足す形も止める（deny）' "gh pr merge 42 $M -A {x,--admin}"
+merge_reset
+run_merge 2 'グロブの値も止める（deny）' "gh pr merge 42 $M -A *"
+merge_reset
+run_merge 0 'リダイレクトの行き先の変数は止めない' "gh pr merge 42 $M 2>\"\$TMP/err\""
+merge_reset
+run_merge 2 '-A に --match-head-commit を取らせて変数を PR の指定にする形も止める（deny）' "gh pr merge --squash -A --match-head-commit \$X --match-head-commit $HEAD_SHA"
+merge_reset
+run_merge 0 '引用しない heredoc の複数行の置換は読めないので承認を求める（ask）' "cat <<EOF
+\$(echo a
+gh pr merge 42 --admin)
+EOF"
+expect '読み取れませんでした' '読めない heredoc を伝える'
+merge_reset
+run_merge 0 '引用しない heredoc の行継続も承認を求める（ask）' "cat <<EOF
+x \$\\
+(gh pr merge 42 --admin)
+EOF"
+expect '読み取れませんでした' '行継続を伝える'
+merge_reset
+run_merge 0 '置換の中の二重引用の中の置換も承認を求める（ask）' "cat <<EOF
+\$(echo \"\$(echo \")\")\"; gh pr merge 42 --admin)
+EOF"
+expect '読み取れませんでした' '入れ子を伝える'
+merge_reset
+run_merge 0 'gh を含まない heredoc の読めない置換は止めない' "cat <<EOF
+\$(echo a
+b)
+EOF"
+refute 'permissionDecision' '承認を求めない'
+merge_reset
+run_merge 2 '読めない heredoc があっても、ほかのマージは普段どおり止める（deny）' "cat <<EOF
+x \\
+y
+EOF
+gh pr merge 42 --admin"
+merge_reset
+run_merge 2 '読めない heredoc のあとの展開で書いたマージも止める（deny）' "cat <<EOF
+x \\
+y
+EOF
+G=g; \${G}h pr merge 42 --admin"
+merge_reset
+run_merge 2 '引用した #42 の後ろの --admin も読む（deny）' "gh pr merge --squash --match-head-commit $HEAD_SHA '#42' --admin"
+expect '--admin' '--admin を見落とさない'
+merge_reset
+run_merge 0 "ANSI-C の \$'…' は読めないので承認を求める（ask）" "echo \$'\\'' ; g\"h\" pr merge 42 --admin ; echo \\'"
+expect '読み取れませんでした' 'ANSI-C の引用を伝える'
+merge_reset
+run_merge 0 '置換の中の case は承認を求める（ask）' 'echo "$(case x in x) g""h pr merge 42 --admin;; esac)"'
+expect '読み取れませんでした' 'case を伝える'
+merge_reset
 run_merge 2 'コマンド名が置換のマージは止める（Claude が直せるので deny）' "\$(echo gh) pr merge 42 $M"
 expect '読めない書き方' '置換のコマンド名を通さない'
 merge_reset

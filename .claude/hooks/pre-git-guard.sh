@@ -45,8 +45,11 @@ $DOC" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",
 # 例外は 2 つ:
 #   - commit -m "$(cat <<'EOF' ...)" -> 本文はコミットメッセージそのものなので検査する
 #   - sh / bash <<'EOF' ...          -> 本文は実際に実行されるので検査する
+# マージの検出が読み切れなかったとき、承認を求めるかは手を加える前のコマンドで決める
+# （下の前処理は heredoc の本文の多くを落とす）
+raw_cmd=$cmd
 cmd=$(printf '%s' "$cmd" | awk '
-  BEGIN { SQ = sprintf("%c", 39); DQ = sprintf("%c", 34); MSG = sprintf("%c", 2) }
+  BEGIN { SQ = sprintf("%c", 39); DQ = sprintf("%c", 34); MSG = sprintf("%c", 2); BS = sprintf("%c", 92); UNR = sprintf("%c", 5) }
 
   # line の位置 i のシングルクォートが ANSI-C クォート（$'"'"'…'"'"'）を開くか。
   # 直前の $ がエスケープされておらず、$$ の 2 文字目でもないこと（後段の ansi_open と同じ規則）
@@ -122,12 +125,20 @@ cmd=$(printf '%s' "$cmd" | awk '
   }
 
   # 行の中の置換（$( … ) / ` … `）だけを、1 つずつ別の行に出す。閉じが無ければ行末まで
+  # 行の中で読み切れない形（閉じない置換・行継続・置換の中の二重引用の中の置換・置換の中の
+  # コメント）は、置換が次の行へ続くかもしれない。読めない印（UNR）の行を出し、後段で承認を求める
   function print_substs(line,   i, k, ch, depth, q) {
+    if (line ~ /\\$/) print UNR
     for (i = 1; i <= length(line); i++) {
       ch = substr(line, i, 1)
+      # \ の後ろの 1 文字は、置換の始まりでも終わりでもない（\$( / \) / \`）
+      if (ch == BS) { i++; continue }
       if (ch == "`") {
-        k = index(substr(line, i + 1), "`")
-        k = k ? i + k : length(line)
+        for (k = i + 1; k <= length(line); k++) {
+          if (substr(line, k, 1) == BS) { k++; continue }
+          if (substr(line, k, 1) == "`") break
+        }
+        if (k > length(line)) { k = length(line); print UNR }
         print substr(line, i, k - i + 1)
         i = k; continue
       }
@@ -135,12 +146,16 @@ cmd=$(printf '%s' "$cmd" | awk '
       depth = 0; q = ""
       for (k = i + 1; k <= length(line); k++) {
         ch = substr(line, k, 1)
+        if (ch == BS && q != SQ) { k++; continue }
+        if (q == DQ && ((ch == "$" && substr(line, k + 1, 1) == "(") || ch == "`")) print UNR
         if (q != "") { if (ch == q) q = ""; continue }
         if (ch == SQ || ch == DQ) q = ch
+        else if (ch == "#" && substr(line, k - 1, 1) ~ /[ \t;&|(]/) print UNR
         else if (ch == "(") depth++
         else if (ch == ")") { depth--; if (depth == 0) break }
       }
-      if (k > length(line)) k = length(line)
+      if (k > length(line)) { k = length(line); print UNR }
+      if (substr(line, i, k - i + 1) ~ /(^|[ \t;(])case[ \t]/) print UNR
       print substr(line, i, k - i + 1)
       i = k
     }
@@ -226,7 +241,7 @@ cmd=$(printf '%s' "$cmd" | awk '
         # 実行される行は検査対象に残す（データとして渡る他の行は落とす）
         # 本文のほかの部分（# やアポストロフィ）はデータなので、置換の部分だけを 1 行ずつ残す。
         # 行ごと残すと、後段が本文の # をコメント、アポストロフィを引用の始まりと読み違える
-        if (!marker_quoted && (index(line, "$(") > 0 || index(line, "`") > 0))
+        if (!marker_quoted && (index(line, "$(") > 0 || index(line, "`") > 0 || line ~ /\\$/))
           print_substs(line)
         continue
       }
@@ -996,7 +1011,12 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
     # 同じコマンドの語として続くように）。中身は all の末尾に別の行として足し、あとで別の
     # コマンド（セグメント）として同じように読む。
     # tvar[k] は k 番目の語に、シェルが展開するもの（$X / ${X} / 置換）があったこと
-    cur_var = 0; nsub = 0; olen = length(all)
+    # tuq[k] は k 番目の語のうち、引用の外にあった文字（ブレース展開・グロブはここだけで起きる）
+    cur_var = 0; nsub = 0; olen = length(all); uq = ""
+    # 読み切れない形がある: 前段が読み切れなかった heredoc の本文（\005 の印）と、ANSI-C の
+    # 引用（$ と単引用。中のエスケープや 16 進の文字で、シェルと区切りがずれる）。検出は普段どおり続け、マージが
+    # 見つからなかったときに awk を失敗させて承認を求める（見つかったものは普段どおり止める）
+    unr = (index(all, sprintf("%c", 5)) > 0 || index(all, "$" SQ) > 0)
 
     # トークン列を作る。セグメントの切れ目は制御文字 \001 で表す
     for (i = 1; i <= length(all); i++) {
@@ -1004,7 +1024,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
 
       # 足した中身の始まりの印。前の語を確定し、引用の外から読み直す
       if (c == SUB) {
-        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; token = ""; has_token = 0 }
+        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; tuq[n] = uq; uq = ""; token = ""; has_token = 0 }
         tokens[++n] = "\001"; quote = ""; continue
       }
       if ((quote == DQ || quote == "") && ((c == "$" && substr(all, i + 1, 1) == "(") || c == "`")) {
@@ -1012,6 +1032,8 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
         if (++nsub > 500 || length(all) > 4 * olen + 4096) exit 3
         j = (c == "`") ? tick_close(all, i) : paren_close(all, i + 1)
         if (j > 0) {
+          # 置換の中の case のパターンの ) は閉じと区別できない
+          if (substr(all, i, j - i + 1) ~ /(^|[ \t;(])case[ \t]/) unr = 1
           token = token substr(all, i, j - i + 1)
           all = all SUB substr(all, (c == "`") ? i + 1 : i + 2, j - i - ((c == "`") ? 1 : 2)) "\n"
           has_token = 1; cur_var = 1; i = j; continue
@@ -1048,26 +1070,26 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       if (c == BS) { token = token substr(all, i + 1, 1); i++; has_token = 1; continue }
 
       if (c == " " || c == "\t") {
-        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; token = ""; has_token = 0 }
+        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; tuq[n] = uq; uq = ""; token = ""; has_token = 0 }
         continue
       }
 
       # 2>&1 / >&2 / &> の & はリダイレクトで、コマンドの区切りではない
       if (c == "&" && (substr(all, i - 1, 1) == ">" || substr(all, i - 1, 1) == "<" ||
           substr(all, i + 1, 1) == ">")) {
-        token = token c; has_token = 1; continue
+        token = token c; uq = uq c; has_token = 1; continue
       }
 
       if (c == "\n" || c == ";" || c == "&" || c == "|" || c == "(" || c == ")") {
-        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; token = ""; has_token = 0 }
+        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; tuq[n] = uq; uq = ""; token = ""; has_token = 0 }
         tokens[++n] = "\001"
         continue
       }
 
-      token = token c
+      token = token c; uq = uq c
       has_token = 1
     }
-    if (has_token) { tokens[++n] = token; tvar[n] = cur_var }
+    if (has_token) { tokens[++n] = token; tvar[n] = cur_var; tuq[n] = uq }
 
     # セグメントごとに、コマンドの位置のトークンが gh かを見る。
     # 出すのは 1 行目に該当した数、続けて最初のものの --repo・PR の指定・--admin・
@@ -1091,6 +1113,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       } else if (has_command(start, i - 1)) others = 1
       start = i + 1
     }
+    if (count == 0 && unr) exit 3
     if (count > 0)
       printf "%d\n%s\n%s\n%d\n%d\n%d\n%s\n%d\n%d\n%d\n%d\n%d\n%d\n", count, repo, selector, admin, envp, del_branch, match_head, api, others, unknown, message, nonsquash, auto
   }
@@ -1248,7 +1271,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
 
   # from..to が gh の PR マージなら 1。--repo の値・PR の指定（番号 / URL / ブランチ）・
   # 各フラグの有無を g_* に入れる。読めない書き方は g_unknown（確かめられない）にする
-  function segment(from, to,   i, k, t, positional, seen) {
+  function segment(from, to,   i, k, t, positional, seen, xp) {
     i = from
 
 
@@ -1328,6 +1351,21 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
 
     if (!(positional[1] == "pr" && positional[2] == "merge")) return 0
 
+    # merge の後ろの語に展開（$X / $(…)）があれば、値が読めない（引用しなければ語分割で
+    # --admin などの別の引数にもなる）。--match-head-commit の値は check_pr_merge が専用の理由で止める
+    # 同じく、ブレース展開・グロブ（-A {x,--admin} / -A *）も別の引数になりうる。値は決まった
+    # 文字（英数字と . _ @ / : = + -）だけを読めるものとする（引用の中は展開されないので問わない）。
+    # リダイレクトの行き先は引数ではない
+    xp = 0
+    for (k = i + 1; k <= to; k++) {
+      t = tokens[k]
+      gsub(EOC, "", t)
+      if (t == "") continue
+      if (t ~ /^[0-9]*(>|<|&>)/) { if (t ~ /^[0-9]*(>>?|<|&>)$/) k++; continue }
+      if (tokens[k - 1] == "--match-head-commit" || t ~ /^--match-head-commit=/) continue
+      if (tvar[k] || tuq[k] !~ /^[A-Za-z0-9._@\/:=+-]*$/) { g_unknown = 1; xp = 1 }
+    }
+
     # merge の後ろ。**知っているフラグだけ**を読み、それ以外（--admin=true、束ねた -sd、
     # 値をくっつけた -Rowner/repo など）は確かめられないものとして g_unknown にする
     i++
@@ -1345,9 +1383,10 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       # 自動マージの予約は、そのあとの push まで含めてマージしうる（確かめた先端と変わる）
       if (t == "--auto") { g_auto = 1; i++; continue }
       # --disable-auto は予約の取り消しで、マージではない
-      if (t == "--disable-auto" || t == "--help" || t == "-h") return 0
-      # 語の先頭の # から後ろはコメント
-      if (substr(t, 1, 1) == "#") break
+      # ただし展開があれば、何が渡るか読めないので止める
+      if (t == "--disable-auto" || t == "--help" || t == "-h") return xp
+      # 本当のコメントはトークナイザが落としているので、ここに来る # で始まる語は引用した
+      # もの（'#42' / \#42）。コメントとして読み飛ばさず、PR の指定として扱う
       if (t == "--admin") { g_admin = 1; i++; continue }
       if (t == "-d" || t == "--delete-branch") { g_del = 1; i++; continue }
       # 2 回書くと、あとの値だけが確かめられる（前の値の置換が見えない）ので読めないものとする
@@ -1366,14 +1405,19 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       else g_unknown = 1
       i++
     }
+    # PR の指定と --repo の値も、決まった文字だけ（-A --match-head-commit $X のように、上の
+    # 飛ばしをすり抜けた語を通さない）
+    if (g_selector ~ /[^A-Za-z0-9._@\/:#+-]/ || g_repo ~ /[^A-Za-z0-9._\/:-]/) g_unknown = 1
     return 1
   }
 ') || merge_info_failed=1
 
 # 検出の awk 自体が失敗したら、マージかどうかも分からない（素通しにしない）
-[ "$merge_info_failed" = 1 ] && printf '%s' "$cmd" | tr -d "\\\\\"'" | grep -q 'gh' &&
+[ "$merge_info_failed" = 1 ] && printf '%s' "$raw_cmd" | tr -d "\\\\\"'" | grep -Eq 'gh|merge' &&
   merge_ask 'コマンドを読み取れませんでした（検出の awk が失敗）。'
 [ -n "$merge_info" ] && check_pr_merge "$merge_info"
+# 読めない heredoc の印はマージの検出だけに使う（以降の git の検査には渡さない）
+cmd=$(printf '%s\n' "$cmd" | tr -d '\005')
 
 
 printf '%s' "$cmd" | grep -q 'git' || exit 0
