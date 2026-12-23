@@ -1,9 +1,9 @@
-// コミットメッセージ規約: <type>: <description>（.claude/rules/git.md「コミットメッセージ規約」）
+// コミットメッセージ規約: <type>: <description>（.claude/rules/git.md「Git ブランチ運用」）
 //
 //   // commitlint.config.cjs
 //   module.exports = { extends: ['@geckou/commitlint-config'] }
 //
-// type の値は .claude/rules/git.md「コミットメッセージ規約」と .claude/hooks/pre-git-guard.sh にも
+// type の値は .claude/rules/git.md「Git ブランチ運用」と .claude/hooks/pre-git-guard.sh にも
 // 書かれている（フックはシェルなので npm パッケージを参照できない）。
 // type を増減するときは、この 3 箇所とも直す。
 module.exports = {

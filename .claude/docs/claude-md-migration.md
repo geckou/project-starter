@@ -27,7 +27,14 @@ CLAUDE.md の `## ` 見出しを、次の表で仕分ける。
 | テスト方針 / コーディング規約 | 写し（`coding.md`） |
 | Git ブランチ運用（マージルール［派生専用］を含む） | 写し（`git.md`） |
 | フック（強制ルール）/ スキル（スラッシュコマンド）/ よく使うコマンド / テンプレート起因の問題を親リポジトリに報告［派生専用］/ 詳細リファレンス | 写し（`tooling.md`） |
-| 上のどれでもない見出し | **残す**（派生が自分で足した節） |
+| 上のどれでもない見出し | テンプレートの過去の版の見出しなら写し、そうでなければ**残す**（派生が自分で足した節） |
+
+テンプレートの CLAUDE.md の見出しは版によって違う（「プロジェクト進行ルール」「機能実装フロー」「進化的メモリシステム」
+「アーキテクチャパターン」など、今は無いものもある）。過去の版に出てきた見出しの一覧は次で出る。
+
+```sh
+git -C <テンプレートの clone> log -p --format= -- CLAUDE.md | sed -n 's/^[+ -]\(## .*\)/\1/p' | sort -u
+```
 
 ## 3. 写しに派生が手を入れた箇所を拾う
 
@@ -53,6 +60,7 @@ grep -vxFf /tmp/template-claude-md-lines CLAUDE.md
 # 派生の CLAUDE.md を最初にコミットした日の、テンプレートの CLAUDE.md と比べる
 since=$(git log --reverse --format=%cI -- CLAUDE.md | head -1)
 base=$(git -C <テンプレートの clone> rev-list -1 --before="$since" origin/production)
+: "${base:?作成日より前のテンプレートの版が見つからない}"
 git -C <テンプレートの clone> show "$base:CLAUDE.md" | diff - CLAUDE.md
 ```
 
