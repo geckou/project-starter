@@ -41,7 +41,7 @@ else
 fi
 
 if ! command -v jq >/dev/null 2>&1; then
-  echo 'jq が無いためフックのテストをスキップします（フック自体も jq 無しでは何もしません）'
+  echo 'jq が無いためフックのテストをスキップします（フック自体も jq 無しでは、マージらしいコマンドに承認を求める以外は何もしません）'
   exit 0
 fi
 
@@ -2025,7 +2025,7 @@ thread() {
 COPILOT_THREAD=$(thread false false Copilot Bot 1)
 # thread_id <resolved> <outdated> <作成者> <種類> <コメント数> <最初のコメントの id>
 thread_id() {
-  thread "$1" "$2" "$3" "$4" "$5" | jq --argjson id "$6" '.comments.nodes[0].databaseId = $id'
+  thread "$1" "$2" "$3" "$4" "$5" | jq --arg id "$6" '.comments.nodes[0].id = $id'
 }
 
 GOOD_REVIEW='{"body":"<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\n**No open issues**"}'
@@ -2241,7 +2241,7 @@ FAKE_REVIEWS='[{"id":7,"user":{"login":"copilot-pull-request-reviewer[bot]"},"co
 run_merge 2 '最新の Copilot レビューが古いコミット宛てなら止める（Claude が直せるので deny）' "gh pr merge 42 $M"
 expect '古いコミットに対するもの' '再依頼を促す'
 merge_reset
-FAKE_REVIEW_COMMENTS='[{"id":1},{"id":2}]'
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"},{"id":4988318094,"node_id":"PRRC_2"}]'
 run_merge 2 '指摘が残っていれば止める（Claude が直せるので deny）' "gh pr merge 42 $M"
 expect '2 件中' '件数を伝える'
 merge_reset
@@ -2253,8 +2253,8 @@ threads_json 1 "[$(thread false false Copilot Bot 2)]"
 run_merge 0 '返信して残した Copilot の指摘は ask' "gh pr merge 42 $M"
 expect '同意できなかった' '退けるかは人に回す'
 merge_reset
-threads_json 1 "[$(thread_id false false Copilot Bot 2 1)]"
-FAKE_REVIEW_COMMENTS='[{"id":1}]'
+threads_json 1 "[$(thread_id false false Copilot Bot 2 PRRC_1)]"
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"}]'
 run_merge 0 '最新レビューの指摘に返信して残しただけなら、deny ではなく ask' "gh pr merge 42 $M"
 expect '同意できなかった' '退けるかを人に回す'
 merge_reset
@@ -2407,13 +2407,13 @@ run_merge 0 '返信して残した指摘と人のスレッドが両方あれば�
 expect '同意できなかった' '返信して残した指摘を伝える'
 expect '人が始めた未解決' '人のスレッドも伝える'
 merge_reset
-threads_json 1 "[$(thread_id false false Copilot Bot 2 1)]"
-FAKE_REVIEW_COMMENTS='[{"id":1},{"id":2}]'
+threads_json 1 "[$(thread_id false false Copilot Bot 2 PRRC_1)]"
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"},{"id":4988318094,"node_id":"PRRC_2"}]'
 run_merge 2 '返信して残した指摘のほかに、push せずに resolve した指摘があれば止める（deny）' "gh pr merge 42 $M"
 expect '返信して残したもの以外' '直していない指摘を先に返す'
 merge_reset
-threads_json 1 "[$(thread_id false false Copilot Bot 2 99)]"
-FAKE_REVIEW_COMMENTS='[{"id":1}]'
+threads_json 1 "[$(thread_id false false Copilot Bot 2 PRRC_99)]"
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"}]'
 run_merge 2 '過去のレビューの返信して残した指摘では、最新の指摘を相殺しない（deny）' "gh pr merge 42 $M"
 expect '1 件中 1 件' 'id で照合する'
 merge_reset
@@ -2426,6 +2426,25 @@ expect 'gh api' '値一体型も見る'
 merge_reset
 run_merge 2 '値一体型の -fquery= でも GraphQL のマージを止める（deny）' "gh api graphql -fquery='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'"
 expect 'gh api' '-fquery= も見る'
+merge_reset
+FAKE_REVIEWS="[{\"id\":3,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"CHANGES_REQUESTED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":4,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"COMMENTED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":7,\"user\":{\"login\":\"copilot-pull-request-reviewer[bot]\",\"type\":\"Bot\"},\"state\":\"COMMENTED\",\"commit_id\":\"$HEAD_SHA\"}]"
+run_merge 0 'Changes requested の後にコメントだけのレビューがあっても ask' "gh pr merge 42 $M"
+expect 'Changes requested' '取り消されていない変更要求を見る'
+merge_reset
+FAKE_REVIEWS="[{\"id\":3,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"CHANGES_REQUESTED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":4,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"APPROVED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":7,\"user\":{\"login\":\"copilot-pull-request-reviewer[bot]\",\"type\":\"Bot\"},\"state\":\"COMMENTED\",\"commit_id\":\"$HEAD_SHA\"}]"
+run_merge 0 'Changes requested の後に承認されていれば通す' "gh pr merge 42 $M"
+refute 'PR のマージを止めました' '最新の判断で見る'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://ghe.example.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter | jq '.url = "https://ghe.example.com/geckou/project-starter/pull/42"')
+run_merge 0 'GitHub Enterprise 上の同名リポジトリは派生として扱う（production 向けは ask）' "gh pr merge 42 $M"
+expect '本番に出すリリース' 'テンプレート本体と取り違えない'
+merge_reset
+FAKE_VIEW=$(view_json production 'chore: release')
+FAKE_REVIEW_COMMENTS='[{"id":1,"node_id":"PRRC_1"}]'
+run_merge 2 'リリースで Copilot の指摘があるときは、deny に人の判断の理由と push しない案内を添える' "gh pr merge 42 $M"
+expect '本番に出すリリース' '持ち越した理由を添える'
+expect '直しを push せずに' 'push しない案内を添える'
 merge_reset
 run_merge 0 'gh pr merge --help は止めない' 'gh pr merge --help'
 refute 'PR のマージを止めました' 'ヘルプはマージではない'

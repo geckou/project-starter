@@ -607,6 +607,15 @@ $1"
 }
 
 merge_deny() {
+  # 持ち越していた人の判断が要る理由があれば添える（bot・他人の PR や release/* など、
+  # Claude が直しを push してはいけない PR かどうかを読み取れるように）
+  if [ -n "${_pending_ask:-}" ]; then
+    printf '%s\n%s\n%s\n' "PR のマージを止めました: $1" \
+      "ほかに、人の判断が要る理由:
+$_pending_ask" \
+      'この PR の head が自分の作業ブランチでない（bot・他人の PR、release/* など）なら、直しを push せずにユーザーへ伝えてください（人が GitHub の画面でマージする）。' >&2
+    exit 2
+  fi
   printf '%s\n%s\n' "PR のマージを止めました: $1" \
     'リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑ならマージしてよい（CLAUDE.md「PR を出して、マージまで進める」）。上の理由を直すか待ってから実行し直してください。自分では解消できない理由なら、マージせずにユーザーへ伝えてください。' >&2
   exit 2
@@ -747,7 +756,8 @@ check_pr_merge() {
     merge_ask '変更ファイルの一覧が全部取れていません（100 件以上、または件数が合わない）。'
 
   # --- リリースは人が決める ---
-  if [ "$(_lower "$_slug")" = geckou/project-starter ]; then
+  # テンプレート本体は github.com の geckou/project-starter だけ（GitHub Enterprise 上の同名は派生として扱う）
+  if [ "$(_lower "$_host")" = github.com ] && [ "$(_lower "$_slug")" = geckou/project-starter ]; then
     # テンプレート本体には release フローが無く、作業の PR は production へ直接出す。
     # ここでの「リリース」は、外向きの版を決める判断が要るもの（破壊的変更・公開パッケージの version）
     [ "$_base" = "$_default_base" ] ||
@@ -811,6 +821,15 @@ check_pr_merge() {
     merge_ask 'Copilot のレビューを読めませんでした。'
   [ "$_reviews_count" -lt 100 ] 2>/dev/null ||
     merge_ask "PR #$_number のレビューが 100 件以上あり、最新の Copilot のレビューを確かめられません。"
+  # 人（User）ごとの最新の判断（APPROVED / CHANGES_REQUESTED / DISMISSED。COMMENTED と PENDING は
+  # 判断ではないので飛ばす）が Changes requested なら止める。latestReviews は Comment の
+  # レビューで上書きされ、reviewDecision はレビューが必須でないブランチでは空になるため
+  _requested=$(gh "$@" "repos/$_slug/pulls/$_number/reviews?per_page=100" --jq '
+      [.[] | select(.user.type == "User" and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+      | group_by(.user.login) | map(last) | [.[] | select(.state == "CHANGES_REQUESTED")] | length' 2>/dev/null) ||
+    merge_ask 'レビューの一覧を読めませんでした。'
+  [ "$_requested" = 0 ] ||
+    merge_ask_later "PR #$_number に、人のレビューで変更の要求（Changes requested）が残っています（その後のコメントだけのレビューでは取り消されない）。"
   _review=$(gh "$@" "repos/$_slug/pulls/$_number/reviews?per_page=100" \
     --jq '[.[] | select(.user.login == "copilot-pull-request-reviewer[bot]")] | last | if . == null then "" else "\(.id) \(.commit_id)" end' 2>/dev/null) ||
     merge_ask 'Copilot のレビューを読めませんでした。'
@@ -832,7 +851,7 @@ check_pr_merge() {
   _owner=${_slug%%/*}
   _name=${_slug#*/}
   _threads=$(gh "$@" graphql \
-    -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { totalCount nodes { isResolved isOutdated comments(first: 1) { totalCount nodes { databaseId author { __typename login } } } } } } } }' \
+    -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { totalCount nodes { isResolved isOutdated comments(first: 1) { totalCount nodes { id author { __typename login } } } } } } } }' \
     -f owner="$_owner" -f name="$_name" -F number="$_number" 2>/dev/null) ||
     merge_ask 'レビューのスレッドを読めませんでした。'
   _thread_counts=$(printf '%s' "$_threads" | jq -r '
@@ -860,14 +879,15 @@ check_pr_merge() {
   [ "$_fix_threads" = 0 ] ||
     merge_deny "PR #$_number に、resolve していない自動レビュー（Copilot など）の指摘が $_fix_threads 件あります。直した指摘なら resolve して実行し直してください。同意できない指摘なら理由を返信して resolve せずに残し、マージせずにユーザーへ伝えてください。"
   # 最新レビューの行への指摘のうち、返信して残したスレッド（disputed）の始まりでないものは、
-  # 直して push せずに resolve したもの。スレッドの最初のコメントの id で照合する
-  _review_comment_ids=$(gh "$@" "repos/$_slug/pulls/$_number/reviews/$_review_id/comments?per_page=100" --jq '[.[].id]' 2>/dev/null) ||
+  # 直して push せずに resolve したもの。スレッドの最初のコメントの node id（GraphQL の id と
+  # REST の node_id）で照合する。databaseId は 32 ビットの Int で、大きなコメント id を扱えない
+  _review_comment_ids=$(gh "$@" "repos/$_slug/pulls/$_number/reviews/$_review_id/comments?per_page=100" --jq '[.[].node_id]' 2>/dev/null) ||
     merge_ask 'Copilot のレビューの指摘を読めませんでした。'
   _review_comments=$(printf '%s' "$_review_comment_ids" | jq 'length' 2>/dev/null)
   _disputed_ids=$(printf '%s' "$_threads" | jq -c '[.data.repository.pullRequest.reviewThreads.nodes[]
       | select((.isResolved | not) and .comments.totalCount > 1
           and ((.comments.nodes[0].author.__typename // "") != "User"))
-      | .comments.nodes[0].databaseId]' 2>/dev/null)
+      | .comments.nodes[0].id]' 2>/dev/null)
   _undisputed=$(jq -n --argjson r "${_review_comment_ids:-null}" --argjson d "${_disputed_ids:-null}" \
     'if ($r | type) == "array" and ($d | type) == "array" then [$r[] | select(. as $id | $d | index($id) | not)] | length else "x" end' 2>/dev/null)
   case $_review_comments$_undisputed in (''|*[!0-9]*) merge_ask 'Copilot のレビューの指摘を読めませんでした。' ;; esac
