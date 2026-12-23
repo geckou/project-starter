@@ -335,7 +335,7 @@ PR は DoD（type-check / lint / test）とセルフレビュー（`/review`）�
 Copilot のレビューも指摘がなくなるまで回し、CI が緑ならマージする（`.claude/settings.json` が
 `gh pr merge` を許可しているので、フックが通したマージは確認なしで進む。リリースや人の判断が要るものは、
 フックが確認を出す）。人がやるのはリリース
-（本番に出す PR など）と、人の判断が要って止まったものの判断だけ（[CLAUDE.md](CLAUDE.md)「PR を出して、マージまで進める」）。
+（本番に出す PR など）と、人の判断が要って止まったものの判断だけ（[`.claude/docs/merge-flow.md`](.claude/docs/merge-flow.md)）。
 
 **進められる作業が尽きたら、そこで聞く。** キューは待ち行列であって逃げ場ではない。
 

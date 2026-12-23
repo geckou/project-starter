@@ -795,7 +795,7 @@ gh api repos/{owner}/{repo}/rulesets \
 `hotfix/*` の緊急セルフマージを許す場合は、取り込み後に UI で bypass 設定を調整する。
 
 ⚠️ **承認を既定で 0 件にしている理由。** 派生プロジェクトでは、`production` へのマージ（リリース）は
-人が判断する（CLAUDE.md「PR を出して、マージまで進める」）ので、**マージボタンを押す人間が既に
+人が判断する（`.claude/docs/merge-flow.md`「PR を出して、マージまで進める」）ので、**マージボタンを押す人間が既に
 ゲートになっている**。ここを 1 件以上にすると、もう 1 人の人間を要求することになり、レビュー担当が
 実質 1 人の構成では**自分の PR を自分で承認できない**（GitHub の仕様）ため、出した PR が軒並み
 マージできなくなる。
@@ -1066,13 +1066,13 @@ gh api repos/{owner}/{repo}/rulesets \
 レビューの観点と言語は `.github/copilot-instructions.md` が決める。Copilot code review が
 使えるプラン・組織設定でない場合は取り込みが失敗する（その場合は `.github/workflows/claude.yml`
 の auto-review だけで運用する。両方入れて二重にレビューさせてもよい）。auto-review だけの構成では
-Copilot のレビューが無いので、AI はマージまで進めず PR を出して止める（CLAUDE.md「止める条件」）。
+Copilot のレビューが無いので、AI はマージまで進めず PR を出して止める（`.claude/docs/merge-flow.md`「止める条件」）。
 フックもマージを止めるので、リリースを含めて人が GitHub の画面でマージする。
 
 ## PR を出してからマージまで
 
-CLAUDE.md「PR を出して、マージまで進める」の 4・5 の手順で使うコマンド。何がリリースで、どこで
-止めるかは CLAUDE.md が正。
+`.claude/docs/merge-flow.md`「PR を出して、マージまで進める」の 4・5 の手順で使うコマンド。何がリリースで、どこで
+止めるかは merge-flow.md が正。
 
 ### Copilot のレビューを待つ
 

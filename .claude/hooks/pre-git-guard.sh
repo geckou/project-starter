@@ -12,7 +12,7 @@ input=$(cat)
 # （確かめられないものは ask。理由の文は固定なので jq を使わずに出す）
 if ! command -v jq >/dev/null 2>&1; then
   if printf '%s' "$input" | grep -Eq 'pr([[:space:]]|\\|\\n|\\t|\\"|'"'"')+merge|pulls/[^/"]*/merge|auto_merge|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|gh[[:space:]].*api.*graphql'; then
-    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"PR のマージを止めました: jq が無いため、条件（リリースでないこと・CI・Copilot のレビュー）を確かめられません。マージしてよいかはユーザーが決めます（CLAUDE.md「PR を出して、マージまで進める」）。"}}'
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"PR のマージを止めました: jq が無いため、条件（リリースでないこと・CI・Copilot のレビュー）を確かめられません。マージしてよいかはユーザーが決めます（.claude/docs/merge-flow.md）。"}}'
     exit 0
   fi
   exit 0
@@ -607,7 +607,7 @@ while [ "$unwrap_count" -lt 3 ]; do
   unwrap_count=$((unwrap_count + 1))
 done
 
-# gh pr merge の可否を決める（CLAUDE.md「PR を出して、マージまで進める」）。
+# gh pr merge の可否を決める（.claude/docs/merge-flow.md）。
 # 引数は下の awk が出す 13 行（該当した数 / --repo / PR の指定 / --admin / 前置きの VAR=値 /
 # --delete-branch / --match-head-commit の値 / gh api 経由 / ほかのコマンドの有無 /
 # 読めない書き方 / コミットの件名・本文の上書き / squash 以外のマージ方法 / --auto）。
@@ -632,7 +632,7 @@ merge_ask() {
 $_pending_ask"
   fi
   ask "PR のマージを止めました: $1
-リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑なら AI がマージしてよい（CLAUDE.md「PR を出して、マージまで進める」）。これは人の判断が要るか、フックが確かめられない場合です。マージしてよいかはユーザーが決めます。"
+リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑なら AI がマージしてよい（.claude/docs/merge-flow.md）。これは人の判断が要るか、フックが確かめられない場合です。マージしてよいかはユーザーが決めます。"
 }
 
 # 人の判断が要る理由は、見つけた時点では ask にせず最後まで持ち越す。後ろに Claude が直せる
@@ -659,7 +659,7 @@ $_pending_ask" \
     exit 2
   fi
   printf '%s\n%s\n' "PR のマージを止めました: $1" \
-    'リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑ならマージしてよい（CLAUDE.md「PR を出して、マージまで進める」）。上の理由を直すか待ってから実行し直してください。自分では解消できない理由なら、マージせずにユーザーへ伝えてください。' >&2
+    'リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑ならマージしてよい（.claude/docs/merge-flow.md）。上の理由を直すか待ってから実行し直してください。自分では解消できない理由なら、マージせずにユーザーへ伝えてください。' >&2
   exit 2
 }
 
@@ -680,7 +680,7 @@ remote_slug() {
 
 check_pr_merge() {
   _pending_ask=''
-  # GitHub Actions 上のセッションは PR を出すところまでで止める（CLAUDE.md「PR を出して、マージまで進める」）。
+  # GitHub Actions 上のセッションは PR を出すところまでで止める（.claude/docs/merge-flow.md）。
   # settings.json の許可は Actions 上の Claude にも効くので、ここで必ず止める
   [ "${GITHUB_ACTIONS:-}" = true ] &&
     merge_deny 'GitHub Actions 上のセッションはマージしません。PR を出したところで止めて、マージは人か手元のセッションに任せてください。'
@@ -737,7 +737,7 @@ check_pr_merge() {
     merge_ask '一時ファイルを作れませんでした。'
   if ! _view=$(gh "$@" --json number,url,state,isDraft,baseRefName,headRefName,headRefOid,title,body,author,reviewDecision,latestReviews,commits,files,changedFiles,statusCheckRollup 2>"$_view_err"); then
     # Claude Code のリモートセッション（Web 等）では GitHub の GraphQL が使えず、gh pr view が
-    # 失敗する。その環境では条件を確かめられないので、マージは人に回す（CLAUDE.md「止める条件」）
+    # 失敗する。その環境では条件を確かめられないので、マージは人に回す（.claude/docs/merge-flow.md「止める条件」）
     if grep -q 'GraphQL' "$_view_err" 2>/dev/null && grep -q '403' "$_view_err" 2>/dev/null; then
       rm -f "$_view_err"
       merge_ask 'この環境では GitHub の GraphQL が使えず（リモートセッションなど）、PR の状態を確かめられません。マージは人が判断します。'
@@ -984,7 +984,7 @@ check_pr_merge() {
 }
 
 # --- PR のマージ --------------------------------------------------------
-# CLAUDE.md「PR を出して、マージまで進める」の関門。リリース以外の PR は、
+# .claude/docs/merge-flow.md の関門。リリース以外の PR は、
 # セルフレビューと Copilot のレビューが尽きていれば AI がマージしてよい。ここでは
 # そのうち**機械的に確かめられる条件**（リリースでないこと・CI が緑・Copilot の最新の
 # レビューが最新のコミットに対するもので、指摘が残っていないこと）を見て、満たして

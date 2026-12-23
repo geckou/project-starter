@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Stop フック: push 済みの作業に PR が無いまま終わるのを止める。
 #
-# CLAUDE.md「PR を出して、マージまで進める」の PR を出す段は文章だけで支えられていて、
+# .claude/docs/merge-flow.md の PR を出す段は文章だけで支えられていて、
 # push しただけで終えると、作業が「レビューできない場所」に置かれたまま残る。
 # 手元の未コミットと違って外からは見えないので、気付くのは次のセッションになる。
 #
@@ -111,5 +111,5 @@ merged_heads=$(gh pr list --repo "$repo" --head "$branch" --state merged \
   --json headRefOid --jq '.[].headRefOid' 2>/dev/null) || pass
 printf '%s\n' "$merged_heads" | grep -qxF "$tip" && pass
 
-echo "'$branch' は $remote へ push 済み（$remote/$base へ未マージのコミット ${ahead} 件）ですが、open な PR も、先端がいまのブランチと同じマージ済みの PR もありません。CLAUDE.md「PR を出して、マージまで進める」に従い、PR を作成してから終了してください（DoD とセルフレビューを通したうえで、何を確認してほしいかを本文に書く）。まだ PR にできない状態なら、その理由をユーザーに伝えてください。" >&2
+echo "'$branch' は $remote へ push 済み（$remote/$base へ未マージのコミット ${ahead} 件）ですが、open な PR も、先端がいまのブランチと同じマージ済みの PR もありません。.claude/docs/merge-flow.md に従い、PR を作成してから終了してください（DoD とセルフレビューを通したうえで、何を確認してほしいかを本文に書く）。まだ PR にできない状態なら、その理由をユーザーに伝えてください。" >&2
 block

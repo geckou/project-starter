@@ -12,6 +12,7 @@ set -u
 #   post-edit-reminder.sh PostToolUse(Edit)  監視パスのリマインド
 #   stop-dod-check.sh     Stop               DoD の自動実行
 #   session-start-questions.sh  SessionStart   未回答の確認事項の抽出
+#   session-start-merge-flow.sh SessionStart   マージまでの規約の読み込み
 #   stop-questions-reminder.sh  Stop           確認事項の提示忘れの検出
 #   stop-pr-reminder.sh         Stop           push 済みなのに PR が無い状態の検出
 #
@@ -1649,6 +1650,28 @@ run_qstop() {
     printf 'FAIL [want %s got %s] %s\n     out: %s\n' "$want" "$status" "$desc" "$LAST_OUT"
   fi
 }
+
+echo
+echo '=== session-start-merge-flow: 規約の読み込み ==='
+MF_HOOK=$REPO/.claude/hooks/session-start-merge-flow.sh
+MF_OUT=$(CLAUDE_PROJECT_DIR=$REPO sh "$MF_HOOK" 2>&1)
+case $MF_OUT in
+  (*'リリース（自動でマージしない）'*'止める条件'*) pass=$((pass + 1)); echo 'ok   [+] merge-flow.md の本文を文脈に出す' ;;
+  (*) fail=$((fail + 1)); printf 'FAIL merge-flow.md の本文を文脈に出す\n     out: %s\n' "$MF_OUT" ;;
+esac
+# フックが文脈に入れる出力には上限がある（目安 1 万文字）。超えると黙って切られるので、余裕を見て止める。
+# 文字数はロケールで数え方が変わるので、バイト数で見る（日本語は 1 文字 3 バイト。2 万バイトで 7 千文字ほど）
+MF_BYTES=$(printf '%s' "$MF_OUT" | wc -c | tr -d ' ')
+if [ "$MF_BYTES" -lt 20000 ]; then pass=$((pass + 1)); echo "ok   [+] 出力が 2 万バイト未満（$MF_BYTES バイト）"
+else fail=$((fail + 1)); echo "FAIL 出力が $MF_BYTES バイト（2 万バイト未満に保つ。merge-flow.md を短くする）"; fi
+MF_EMPTY=$SANDBOX/merge-flow-empty
+mkdir -p "$MF_EMPTY"
+MF_OUT=$(CLAUDE_PROJECT_DIR=$MF_EMPTY sh "$MF_HOOK" 2>&1)
+if [ -z "$MF_OUT" ]; then pass=$((pass + 1)); echo 'ok   [+] merge-flow.md が無ければ何も出さない'
+else fail=$((fail + 1)); printf 'FAIL merge-flow.md が無いとき\n     out: %s\n' "$MF_OUT"; fi
+if jq -e '[.hooks.SessionStart[].hooks[].command] | any(test("session-start-merge-flow"))' "$REPO/.claude/settings.json" >/dev/null; then
+  pass=$((pass + 1)); echo 'ok   [+] settings.json の SessionStart に登録されている'
+else fail=$((fail + 1)); echo 'FAIL settings.json の SessionStart に登録されていない'; fi
 
 echo
 echo '=== session-start-questions: 未回答の抽出 ==='
