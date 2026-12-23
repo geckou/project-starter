@@ -46,6 +46,13 @@ HOOK_ROADMAP_FILE=${HOOK_ROADMAP_FILE:-'.claude/docs/roadmap.md'}
 HOOK_PR_REMOTE=${HOOK_PR_REMOTE:-'origin'}
 HOOK_PR_BASE_BRANCH=${HOOK_PR_BASE_BRANCH:-'production'}
 
+# PR のマージの関門（pre-git-guard.sh）が、成功していることを必ず確かめるチェック。空白区切り。
+# ワークフロー名（例: CI）かチェック名で書く。別のチェックだけが緑で、CI 本体が
+# 未登録・無効のまま通るのを防ぐ。CI のワークフロー名を変えた派生プロジェクトはここを変える。
+# 空白で区切るので、空白を含む名前（PR Title Lint など）は書けない。そのときはジョブ id で書く。
+# 空にすると必須のチェックは見ない（緑でないチェックが無いことだけを見る）
+HOOK_MERGE_REQUIRED_CHECKS=${HOOK_MERGE_REQUIRED_CHECKS-'CI'}
+
 # GitHub Enterprise を使う場合のホスト名（例: ghe.example.com）。
 # 未設定なら github.com の remote だけを見る
 HOOK_PR_GITHUB_HOST=${HOOK_PR_GITHUB_HOST:-''}

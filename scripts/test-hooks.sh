@@ -2105,8 +2105,8 @@ run_merge 0 '総評の無い旧形式でも、指摘 0 件なら通す' "gh pr m
 refute 'permissionDecision' '確認を求めない'
 expect_log 'reviews/7 --jq .body' '最後の検査まで進む'
 merge_reset
-FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"StatusContext","state":"SUCCESS"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"NEUTRAL"}]')
-run_merge 0 'StatusContext の SUCCESS と CheckRun の NEUTRAL は緑として通す' "gh pr merge 42 $M"
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"StatusContext","context":"CI","state":"SUCCESS"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"NEUTRAL"}]')
+run_merge 0 'StatusContext の SUCCESS と CheckRun の NEUTRAL は緑として通す（必須のチェックは StatusContext でもよい）' "gh pr merge 42 $M"
 refute 'permissionDecision' '確認を求めない'
 merge_reset
 threads_json 2 "[$(thread true false Copilot Bot 2),$(thread true false someone User 2)]"
@@ -2264,11 +2264,37 @@ expect '同意できなかった' 'outdated で消さない'
 merge_reset
 threads_json 1 "[$(thread false false someone User 1)]"
 run_merge 0 '人が始めた未解決のスレッドは ask' "gh pr merge 42 $M"
-expect '人が始めた未解決' '人の問いかけを伝える'
+expect '人が始めた（または作成者の分からない）未解決' '人の問いかけを伝える'
+merge_reset
+threads_json 1 '[{"isResolved":false,"isOutdated":false,"comments":{"totalCount":1,"nodes":[{"author":null}]}}]'
+run_merge 0 '作成者の分からない（削除済みアカウントの）スレッドも人の判断に回す（ask）' "gh pr merge 42 $M"
+expect '作成者の分からない' '自動レビューとして resolve へ誘導しない'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"PR Title Lint","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+run_merge 2 '別のチェックだけが緑で CI 本体が無いなら止める（deny）' "gh pr merge 42 $M"
+expect '必須のチェック「CI」' '必須のチェックの名前を伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"CI","name":"ci / ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+run_merge 0 '参照形の派生（workflowName CI・name ci / ci）は既定のままで通す' "gh pr merge 42 $M"
+refute '必須のチェック' '参照形の CI を見つける'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"IN_PROGRESS","conclusion":"","startedAt":"2026-12-23T02:00:00Z"}]')
+run_merge 2 'CI の古い成功のあとに新しい実行が走っているなら止める（deny）' "gh pr merge 42 $M"
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"Caller","name":"ci / ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+export HOOK_MERGE_REQUIRED_CHECKS=ci
+run_merge 0 '呼び出し側の「名前 / ジョブ」の形でも必須のチェックとして数える' "gh pr merge 42 $M"
+refute '必須のチェック' '名前 / ジョブの形を見つける'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"PR Title Lint","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+export HOOK_MERGE_REQUIRED_CHECKS=
+run_merge 0 '必須のチェックを空にすれば、別のチェックだけでも通す' "gh pr merge 42 $M"
+refute '必須のチェック' '空なら必須のチェックを見ない'
+unset HOOK_MERGE_REQUIRED_CHECKS
 merge_reset
 threads_json 1 "[$(thread false false geckou-dev User 1)]"
 run_merge 0 'PR の作成者と同じアカウントのスレッドも ask（本人のコメント）' "gh pr merge 42 $M"
-expect '人が始めた未解決' '本人のコメントでも止める'
+expect '人が始めた（または作成者の分からない）未解決' '本人のコメントでも止める'
 merge_reset
 threads_json 1 "[$(thread false true Copilot Bot 1)]"
 run_merge 2 '返信のない Copilot の指摘は outdated でも止める（Claude が直せるので deny）' "gh pr merge 42 $M"
@@ -2405,7 +2431,7 @@ merge_reset
 threads_json 2 "[$(thread false false Copilot Bot 2),$(thread false false geckou-dev User 1)]"
 run_merge 0 '返信して残した指摘と人のスレッドが両方あれば、両方の理由を出す' "gh pr merge 42 $M"
 expect '同意できなかった' '返信して残した指摘を伝える'
-expect '人が始めた未解決' '人のスレッドも伝える'
+expect '人が始めた（または作成者の分からない）未解決' '人のスレッドも伝える'
 merge_reset
 threads_json 1 "[$(thread_id false false Copilot Bot 2 PRRC_1)]"
 FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"},{"id":4988318094,"node_id":"PRRC_2"}]'

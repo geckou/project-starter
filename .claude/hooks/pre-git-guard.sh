@@ -837,6 +837,20 @@ check_pr_merge() {
   _not_green=$(printf '%s' "$_checks" | jq -r '[.[] | select(. != "SUCCESS" and . != "SKIPPED" and . != "NEUTRAL")] | length' 2>/dev/null)
   [ "$_not_green" = 0 ] ||
     merge_deny "PR #$_number の CI に緑でないチェックがあります（失敗・実行中を含む）。直すか、終わるのを待ってください。"
+  # 別のチェック（PR Title Lint など）だけが緑で、CI 本体がまだ登録されていない・無効に
+  # なっている形を通さないよう、必須のチェック（HOOK_MERGE_REQUIRED_CHECKS）が成功していることを見る。
+  # ワークフロー名・チェック名のどちらか、または呼び出し側の「名前 / ジョブ」の形で一致すればよい
+  set -f
+  for _req in ${HOOK_MERGE_REQUIRED_CHECKS-CI}; do
+    _req_ok=$(printf '%s' "$_view" | jq -r --arg r "$_req" '[.statusCheckRollup[]?
+        | select((.__typename == "CheckRun" and .status == "COMPLETED" and .conclusion == "SUCCESS"
+              and (.workflowName == $r or .name == $r or ((.name // "") | startswith($r + " / "))))
+            or (.__typename == "StatusContext" and .state == "SUCCESS" and .context == $r))]
+      | length' 2>/dev/null)
+    [ "${_req_ok:-0}" -gt 0 ] 2>/dev/null ||
+      merge_deny "PR #$_number で、必須のチェック「$_req」がまだ成功していません（未登録・実行中・スキップを含む）。終わるのを待ってください。そのワークフローを使わない構成なら、マージせずにユーザーへ伝えてください（.claude/hooks/config.sh の HOOK_MERGE_REQUIRED_CHECKS）。"
+  done
+  set +f
 
   # --- Copilot のレビュー ---
   # 最新のレビューが最新のコミットに対するもので、行への指摘が 0 件、総評が
@@ -869,7 +883,8 @@ check_pr_merge() {
   # 未解決のレビューのスレッド。Copilot は再レビューで同じ指摘を繰り返さないので、最新の
   # レビューだけを見ても前の回の指摘が残っているかは分からない。resolve していないスレッドを
   # 3 つに分ける（outdated かどうかは見ない。指摘した行が変わっただけで直ったとは限らない）:
-  #   human    人（User）が始めたスレッド。PR の作成者と同じアカウントでも数える（Mac の
+  #   human    作成者が Bot でないスレッド（人のアカウントと、削除済みなどで作成者の分からない
+  #            もの）。PR の作成者と同じアカウントでも数える（Mac の
   #            セッションは本人のアカウントで動くので、本人のコメントもここに入る。Claude は
   #            スレッドを自分から始めない）→ 人の問いかけなので人（ask）
   #   disputed bot（Copilot・Claude の自動レビューなど）の指摘に返信がある（同意できずに
@@ -887,7 +902,9 @@ check_pr_merge() {
       else
         [.nodes[] | select(.isResolved | not)
           | (.comments.nodes[0].author // {}) as $a
-          | if $a.__typename == "User" then "human"
+          # 自動レビューとして扱うのは作成者が Bot と分かるものだけ。人のアカウントと、
+          # 削除済みなどで作成者が分からないもの（author が null）は人の判断に回す
+          | if $a.__typename != "Bot" then "human"
             elif .comments.totalCount > 1 then "disputed"
             else "fix" end] as $k
         | "\([$k[] | select(. == "fix")] | length) \([$k[] | select(. == "disputed")] | length) \([$k[] | select(. == "human")] | length)"
@@ -902,7 +919,7 @@ check_pr_merge() {
   _disputed_threads=${_thread_counts#* }
   _disputed_threads=${_disputed_threads%% *}
   [ "$_human_threads" = 0 ] ||
-    merge_ask_later "PR #$_number に、人が始めた未解決のレビューのスレッドが $_human_threads 件あります（本人のコメントを含む）。"
+    merge_ask_later "PR #$_number に、人が始めた（または作成者の分からない）未解決のレビューのスレッドが $_human_threads 件あります（本人のコメントを含む）。"
   [ "$_fix_threads" = 0 ] ||
     merge_deny "PR #$_number に、resolve していない自動レビュー（Copilot など）の指摘が $_fix_threads 件あります。直した指摘なら resolve して実行し直してください。同意できない指摘なら理由を返信して resolve せずに残し、マージせずにユーザーへ伝えてください。"
   # 最新レビューの行への指摘のうち、返信して残したスレッド（disputed）の始まりでないものは、
@@ -913,7 +930,7 @@ check_pr_merge() {
   _review_comments=$(printf '%s' "$_review_comment_ids" | jq 'length' 2>/dev/null)
   _disputed_ids=$(printf '%s' "$_threads" | jq -c '[.data.repository.pullRequest.reviewThreads.nodes[]
       | select((.isResolved | not) and .comments.totalCount > 1
-          and ((.comments.nodes[0].author.__typename // "") != "User"))
+          and ((.comments.nodes[0].author.__typename // "") == "Bot"))
       | .comments.nodes[0].id]' 2>/dev/null)
   _undisputed=$(jq -n --argjson r "${_review_comment_ids:-null}" --argjson d "${_disputed_ids:-null}" \
     'if ($r | type) == "array" and ($d | type) == "array" then [$r[] | select(. as $id | $d | index($id) | not)] | length else "x" end' 2>/dev/null)
