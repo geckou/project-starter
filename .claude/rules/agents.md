@@ -14,7 +14,9 @@
 
 - 調べもの（コードやドキュメントを何ファイルも読む、Web で調べる）
 - 実装とテスト、DoD のコマンド（`yarn type-check` / `yarn lint` / `yarn test`）
-- セルフレビュー（`/review`。もともと差分だけを渡したサブエージェントに読ませる）
+- セルフレビュー（`/review`。もともと差分だけを渡したサブエージェントに読ませる）。バックグラウンドの
+  サブエージェントは、さらにサブエージェントを起動できないことがある。そのため、レビューの各回は**メインが**
+  読むだけのサブエージェントとして起動し、指摘を実装のサブエージェントに渡して直させる
 - PR を出したあとの、Copilot のレビューと CI の待ち、指摘への対応、マージまで
   （→ `.claude/rules/merge-flow.md`「PR を出して、マージまで進める」）
 - 数分かかるコマンド全般
@@ -45,13 +47,15 @@ git worktree を作る（`.gitignore` に入れてある）。
 
 - 1 つの worktree・1 つのブランチを触るのは、1 つのサブエージェントだけ。同じ PR の続き（指摘への対応など）は、
   そのブランチを持っているエージェントに頼むか、前のエージェントが終わってから次を起動する
-- worktree は、既定ではリモートの既定ブランチ（`production`）から作られ、`worktree-<名前>` のような
+- worktree は、既定ではリモートの既定ブランチ（`origin/HEAD`。通常は `production`）から作られ、`worktree-<名前>` のような
   ブランチになっている。**そのまま PR にしない**（フックは `worktree-*` でのコミットや push を止めないので、
   手順で守る）。新しい作業は、worktree の中で `git fetch origin --prune` をしてから
   `git switch --no-track -c feat/<名前> origin/production` で作業ブランチを切る（QA 修正の `fix/*` は
   `git branch -r --list 'origin/release/*'` で対象を確かめ、その `release/*` から切る）。`pre-git-guard.sh` は、
-  fetch していない worktree（FETCH_HEAD は worktree ごとに別）や、`worktree-*` からの分岐を止める
-- 既にあるブランチの続き（PR の指摘への対応など）は、worktree の中で `git switch <そのブランチ>` する
+  直近に fetch していない worktree（FETCH_HEAD は worktree ごとに別）や、`worktree-*` からの分岐を止める
+- 既にあるブランチの続き（PR の指摘への対応など）は、worktree の中で `git switch <そのブランチ>` する。
+  前のエージェントの worktree がそのブランチを握っていると切り替えられないので、先に `git worktree list` で
+  確かめ、握られていれば前のエージェントに続きを頼む
 - worktree は新しいチェックアウトなので、`node_modules` やビルド済みの `packages/*/dist` が無い。DoD の前に
   worktree の中で `yarn install` とビルドをする。`.env.local` など gitignore されたファイルはコピーされないので、
   要るなら `.worktreeinclude` に書く（例: `apps/web/.env.local`）
@@ -69,6 +73,8 @@ git worktree を作る（`.gitignore` に入れてある）。
   - DoD を通す（`.claude/rules/workflow.md`「機能の完了条件（Definition of Done）」）
   - 機能の状態が変わったら `roadmap.md` を更新する
   - push したら PR を出す（→ `.claude/rules/merge-flow.md`）
-  - 判断が要る点が出たら、worktree の `questions.md` には積まず、結果に書いて返す。メインが自分の作業ツリーの
-    `questions.md` に積み、ユーザーに伝える（worktree に積むと、マージされるまでメインからも `/questions` からも
-    見えない）
+  - 終える前に `git switch --detach` して、ブランチを手放す（続きを別の worktree で開けるようにする）
+  - 判断が要る点が出たら、worktree の `questions.md` には積まず、結果に書いて返す（worktree に積むと、マージ
+    されるまでメインからも `/questions` からも見えない）。メインはその場でユーザーに伝える。すぐに答えが
+    もらえず、後で聞くために残すときは、`questions.md` に積む `docs/*` の PR をサブエージェントに出させる
+    （メインの作業ツリーで直接書き換えない）
