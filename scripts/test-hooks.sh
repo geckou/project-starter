@@ -2912,7 +2912,6 @@ expect 'owner/repo を読めませんでした' 'remote を読めないことを
 git -C "$MERGE_REPO" remote add origin https://github.com/geckou/derived-app.git
 
 
-
 echo
 echo '=== gh pr merge: jq が無い環境 ==='
 # jq が無いとフック全体が何もしないが、マージだけは止める（確かめずに通さない）
