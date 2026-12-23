@@ -46,11 +46,12 @@ git worktree を作る（`.gitignore` に入れてある）。
 - 1 つの worktree・1 つのブランチを触るのは、1 つのサブエージェントだけ。同じ PR の続き（指摘への対応など）は、
   そのブランチを持っているエージェントに頼むか、前のエージェントが終わってから次を起動する
 - worktree は、既定ではリモートの既定ブランチ（`production`）から作られ、`worktree-<名前>` のような
-  ブランチになっている。**そのまま PR にしない。** worktree の中で `git fetch origin --prune` をしてから
-  `git switch -c feat/<名前> origin/production` で作業ブランチを切る（`pre-git-guard.sh` は fetch していない
-  worktree や、`worktree-*` からの分岐を止める）
-- メインで作りかけの変更の上で作業させたいときは、メインでコミットしたうえで、設定の `worktree.baseRef` を
-  `"head"` にする（push しただけでは入らない。未コミットの変更は入らない）
+  ブランチになっている。**そのまま PR にしない**（フックは `worktree-*` でのコミットや push を止めないので、
+  手順で守る）。新しい作業は、worktree の中で `git fetch origin --prune` をしてから
+  `git switch --no-track -c feat/<名前> origin/production` で作業ブランチを切る（QA 修正の `fix/*` は
+  `git branch -r --list 'origin/release/*'` で対象を確かめ、その `release/*` から切る）。`pre-git-guard.sh` は、
+  fetch していない worktree（FETCH_HEAD は worktree ごとに別）や、`worktree-*` からの分岐を止める
+- 既にあるブランチの続き（PR の指摘への対応など）は、worktree の中で `git switch <そのブランチ>` する
 - worktree は新しいチェックアウトなので、`node_modules` やビルド済みの `packages/*/dist` が無い。DoD の前に
   worktree の中で `yarn install` とビルドをする。`.env.local` など gitignore されたファイルはコピーされないので、
   要るなら `.worktreeinclude` に書く（例: `apps/web/.env.local`）
@@ -68,4 +69,6 @@ git worktree を作る（`.gitignore` に入れてある）。
   - DoD を通す（`.claude/rules/workflow.md`「機能の完了条件（Definition of Done）」）
   - 機能の状態が変わったら `roadmap.md` を更新する
   - push したら PR を出す（→ `.claude/rules/merge-flow.md`）
-  - 確認事項を積んだら、結果に書いて返す（メインがユーザーに伝える）
+  - 判断が要る点が出たら、worktree の `questions.md` には積まず、結果に書いて返す。メインが自分の作業ツリーの
+    `questions.md` に積み、ユーザーに伝える（worktree に積むと、マージされるまでメインからも `/questions` からも
+    見えない）
