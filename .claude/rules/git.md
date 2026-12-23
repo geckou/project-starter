@@ -1,6 +1,6 @@
 # Git ブランチ運用
 
-> 共通ルール（テンプレートの本文。Template Sync で派生プロジェクトにも届く）。派生で変えたいときは、ここではなく CLAUDE.md の「共通ルールの上書き」に書く（→ `.claude/rules/README.md`）。
+> 共通ルール（テンプレートの本文。Template Sync で派生プロジェクトにも届く）。派生で変えたいときは、ここではなく CLAUDE.md の「共通ルールの上書き」に書く（→ `.claude/rules/README.md`）。CLAUDE.md の「共通ルールの上書き」に書かれたことがあれば、そちらに従う。
 
 ## Git ブランチ運用
 

@@ -11,7 +11,7 @@ CLAUDE.md の書き換えは派生プロジェクトの方針に触れるので�
 ## 1. 前提
 
 - `.claude/rules/` が届いている（Template Sync の PR をマージ済み）
-- `.template-version` に、その CLAUDE.md を作ったときのテンプレートの版が入っている
+- テンプレート（`geckou/project-starter`）を手元に clone してある（3. で過去の文面と比べるため）
 
 ## 2. 写しの節と固有の節を分ける
 
@@ -29,16 +29,19 @@ CLAUDE.md の `## ` 見出しを、次の表で仕分ける。
 
 ## 3. 写しに派生が手を入れた箇所を拾う
 
-写しの節は、テンプレートの元の文面と比べる。違う行は派生プロジェクトが自分で決めた方針の可能性がある。
+写しの節は、テンプレートの文面と比べる。テンプレートの CLAUDE.md に**一度も出てこなかった行**は、
+派生プロジェクトが自分で書いた方針の可能性がある。どの版から作ったかは分からないことが多いので、
+テンプレートの全版の行と比べる。
 
 ```sh
-# CLAUDE.md を作ったときのテンプレートの文面（版は .template-version）
-git -C <テンプレートの clone> show "v$(cat .template-version):CLAUDE.md" > /tmp/claude-md-base.md
-diff /tmp/claude-md-base.md CLAUDE.md
+# テンプレートの CLAUDE.md に過去に出てきた行の一覧
+git -C <テンプレートの clone> log -p --format= -- CLAUDE.md | sed -n 's/^[+ ]//p' | sort -u > /tmp/template-claude-md-lines
+# 派生の CLAUDE.md のうち、その一覧に無い行
+grep -vxFf /tmp/template-claude-md-lines CLAUDE.md
 ```
 
-テンプレートの元の文面にない記述（マージを人に限る、触ってはいけないディレクトリ、独自のコマンドなど）は、
-消さずに次の 4. で「共通ルールの上書き」へ移す。テンプレートの文面と同じ行は消してよい。
+出てきた行のうち、写しの節にあるもの（マージを人に限る、触ってはいけないディレクトリ、独自のコマンドなど）は、
+消さずに次の 4. で「共通ルールの上書き」へ移す。一覧にある行（テンプレートの文面そのまま）は消してよい。
 
 ## 4. CLAUDE.md を書き換える
 
@@ -47,7 +50,9 @@ diff /tmp/claude-md-base.md CLAUDE.md
   どう変えるか、が分かるように書く）。独自の記述が無ければ「（なし）」とだけ書く
 - 冒頭の説明文を、テンプレートの今の CLAUDE.md の冒頭に合わせる（共通ルールは `.claude/rules/` にあり、
   ここにはプロジェクト固有の情報だけを書く、という説明）
-- `yarn check:docs` で参照切れが無いことを確かめる
+- billing 層を残している場合は、`layers.json`（同期の対象外）の billing の `replace` のうち `"file": "CLAUDE.md"` の
+  ものを `"file": ".claude/rules/tooling.md"` に直す（`.claude/docs/billing.md` の行は `tooling.md` に移っている）
+- `yarn check:docs` と `node scripts/check-layers.mjs` で、参照切れと層マニフェストの食い違いが無いことを確かめる
 
 ## 5. PR にする
 

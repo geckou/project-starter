@@ -1072,7 +1072,7 @@ Copilot のレビューが無いので、AI はマージまで進めず PR を�
 ## PR を出してからマージまで
 
 `.claude/rules/merge-flow.md`「PR を出して、マージまで進める」の 4・5 の手順で使うコマンド。何がリリースで、どこで
-止めるかは merge-flow.md が正。
+止めるかは `.claude/rules/merge-flow.md` が正。
 
 ### Copilot のレビューを待つ
 
