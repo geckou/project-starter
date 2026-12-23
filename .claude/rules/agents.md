@@ -43,11 +43,14 @@
 1. メインが担当を worktree で起動する。担当は作業ブランチを切り、実装して DoD を通し、コミットする
 2. セルフレビューの各回は、担当とは別の、読むだけのサブエージェントにする（実装の経緯を知らない目で読ませる
    ため）。担当がサブエージェントを起動できるなら担当が起動し、できなければ担当はコミットした時点で
-   結果を返し、メインが起動する。レビュー役には `git diff origin/production...<ブランチ>` と worktree の
-   パスを渡し、ファイルはそこから読ませる（メインの作業ツリーは別のブランチなので読ませない）
+   結果を返し、メインが起動する。レビュー役には `git diff <分岐元>...<ブランチ>`（分岐元は `origin/production`、
+   QA 修正なら対象の `origin/release/<版>`）と worktree のパスを渡し、ファイルはそこから読ませる（メインの
+   作業ツリーは別のブランチなので読ませない）。指摘は担当に渡して直させる
 3. 指摘が出なくなったら、担当が push・PR・Copilot・CI・マージまで進める（merge-flow.md の 3〜5）
 
-担当が途中で終わったあとに続きを任せるときは、新しい担当に、ブランチ名と、それまでの指摘・経緯を渡す。
+担当が結果を返して終わったあとに続きを頼むときは、その担当にメッセージを送って再開させる（再開した担当は、
+まず worktree で `git switch <ブランチ>` する）。再開できないときだけ、新しい担当に、ブランチ名とそれまでの
+指摘・経緯を渡して起動する。
 
 ## 同じ作業ツリーを複数のエージェントで触らない
 
@@ -56,14 +59,14 @@
 定義の frontmatter に `isolation: worktree` と書いてもよい）。Claude Code が `.claude/worktrees/` に専用の
 git worktree を作る（`.gitignore` に入れてある）。
 
-- 1 つの worktree・1 つのブランチを触るのは、1 つのサブエージェントだけ。担当が動いている間は、続きはその
-  担当に頼む（メッセージを送る）。担当が終わっていれば、新しい担当を起動する
+- 1 つの worktree・1 つのブランチを触るのは、1 つのサブエージェントだけ
 - worktree は、既定ではリモートの既定ブランチ（`origin/HEAD`。通常は `production`）から作られ、`worktree-<名前>` のような
   ブランチになっている。**そのまま PR にしない**（フックは `worktree-*` でのコミットや push を止めないので、
   手順で守る）。新しい作業は、worktree の中で `git fetch origin --prune` をしてから
-  `git switch --no-track -c feat/<名前> origin/production` で作業ブランチを切る（QA 修正の `fix/*` は
+  `git switch --no-track -c <種類>/<名前> origin/production`（種類は `feat` `fix` `docs` など）で作業ブランチを切る（QA 修正の `fix/*` は
   `git branch -r --list 'origin/release/*'` で対象を確かめ、その `release/*` から切る）。`pre-git-guard.sh` は、
-  直近に fetch していない worktree（FETCH_HEAD は worktree ごとに別）や、`worktree-*` からの分岐を止める
+  直近に fetch していない worktree（FETCH_HEAD は worktree ごとに別）でのブランチ作成や、`worktree-*` からの
+  分岐を止める（フックはコマンドを実行するディレクトリで判定するので、worktree の中で実行する）
 - 既にあるブランチの続き（PR の指摘への対応など）は、worktree の中で `git switch <そのブランチ>` する。
   前のエージェントの worktree がそのブランチを握っていると切り替えられないので、先に `git worktree list` で
   確かめ、握られていれば前のエージェントに続きを頼む
@@ -86,6 +89,7 @@ git worktree を作る（`.gitignore` に入れてある）。
   - 変更をコミットする。push したら PR を出す（→ `.claude/rules/merge-flow.md`）
   - 終える直前に `git switch --detach` して、ブランチを手放す（続きを別の worktree で開けるようにする。
     コミットしていない変更は worktree に取り残されるので、必ずコミットしてから）
-  - 判断が要る点が出たら、結果の先頭に書いて返す。メインはその場でユーザーに伝える。後で聞くために残すときは、
-    担当が自分の PR の `questions.md` に積み、PR の本文にも書く（未回答の確認事項がある PR は「止める条件」に
-    当たるので、答えが出るまでマージされない）
+  - 判断が要る点が出たら、結果の先頭に書いて返し、PR があれば本文にも書く。worktree の `questions.md` には
+    積まない（`/questions` も SessionStart フックもメインの作業ツリーしか読まない）。メインはその場でユーザーに
+    伝え、後で聞くために残すときはメインの `questions.md` に積む。答えが出るまで、その判断を前提にした PR は
+    マージしない（`.claude/rules/merge-flow.md`「止める条件」）
