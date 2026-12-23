@@ -1,9 +1,9 @@
 # フック（強制ルール）と CI が守る規約
 
-CLAUDE.md に書いただけのルールは読み飛ばされうるため、**繰り返し破られるルールは
+ルールのファイルに書いただけのルールは読み飛ばされうるため、**繰り返し破られるルールは
 Hook 化して機械的に強制する**。実体は `.claude/settings.json` + `.claude/hooks/`。
 
-CLAUDE.md にはフックの一覧だけを置き、各フックが何を見るか・どう直すかはここに書く。
+`.claude/rules/tooling.md` にはフックの一覧だけを置き、各フックが何を見るか・どう直すかはここに書く。
 
 | タイミング | フック | 内容 |
 |---|---|---|
@@ -15,7 +15,7 @@ CLAUDE.md にはフックの一覧だけを置き、各フックが何を見る�
 | Stop | `stop-dod-check.sh` | 未コミットのコード変更があれば DoD（type-check / lint / test）を自動実行し、失敗なら終了をブロック |
 | Stop | `stop-roadmap-reminder.sh` | 作業があるのに `roadmap.md` 未更新ならリマインド |
 | Stop | `stop-questions-reminder.sh` | この作業で確認事項を積んだのに提示していなければ、終了前に一覧を出させる |
-| Stop | `stop-pr-reminder.sh` | 作業ブランチが push 済みで、`origin/production` へ未マージのコミットがあるのに open な PR が無ければ終了をブロック（CLAUDE.md「PR を出して、マージまで進める」）。PR の有無は `gh` に聞くため、`gh` が無い / 未認証 / API が失敗したときは何もしない。探す先は remote の URL から決めた `owner/repo`（`gh` の既定リポジトリに任せると、比べた remote と別のリポジトリの PR を数えてしまう）。URL から `owner/repo` を作れないときと、ホストが github.com でも `HOOK_PR_GITHUB_HOST` でもないときも何もしない。`production` と `release/*` は対象外（`release/*` への push はデプロイであって、`production` への PR は後から出す）。open な PR が無くても、**マージ済みの PR の先端（`headRefOid`）がブランチの先端と同じ**なら、PR の base を問わず通す（典型は QA 修正の `fix/*` → `release/*` をマージした後、`release/*` → `production` がまだの状態。base の祖先かどうかでは見ないのは squash merge でも判定できるようにするため。マージ後に追加の push があればブロックする。#426） |
+| Stop | `stop-pr-reminder.sh` | 作業ブランチが push 済みで、`origin/production` へ未マージのコミットがあるのに open な PR が無ければ終了をブロック（`.claude/rules/merge-flow.md`「PR を出して、マージまで進める」）。PR の有無は `gh` に聞くため、`gh` が無い / 未認証 / API が失敗したときは何もしない。探す先は remote の URL から決めた `owner/repo`（`gh` の既定リポジトリに任せると、比べた remote と別のリポジトリの PR を数えてしまう）。URL から `owner/repo` を作れないときと、ホストが github.com でも `HOOK_PR_GITHUB_HOST` でもないときも何もしない。`production` と `release/*` は対象外（`release/*` への push はデプロイであって、`production` への PR は後から出す）。open な PR が無くても、**マージ済みの PR の先端（`headRefOid`）がブランチの先端と同じ**なら、PR の base を問わず通す（典型は QA 修正の `fix/*` → `release/*` をマージした後、`release/*` → `production` がまだの状態。base の祖先かどうかでは見ないのは squash merge でも判定できるようにするため。マージ後に追加の push があればブロックする。#426） |
 
 Stop フックは 4 つとも同じ `stop_hook_active` を受け取る。どれかがブロックした後の継続でも
 残りの判定が走るように、**フックごとに「自分がブロックしたか」をセッション単位の印で持ち、

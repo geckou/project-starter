@@ -306,7 +306,7 @@
       "replace": [
         {
           "$comment": "詳細リファレンスの表から billing.md の行を落とす。表の途中に HTML コメントを置くと Markdown の表が切れてしまうため、マーカーではなく replace で消す",
-          "file": "CLAUDE.md",
+          "file": ".claude/rules/tooling.md",
           "find": "| `.claude/docs/billing.md` | 決済の実装手順（Stripe / IAP、権利判定、チェックリスト） |\n",
           "with": ""
         },

@@ -113,7 +113,7 @@ Firestore ルール                → firestore.rules
 移植時の変換ルール:
 
 - **import パスの書き換え**: 共有コードは `@geckou/shared` からインポートするように変更
-- **命名規則の統一**: CLAUDE.md の命名規則に合わせる（ケバブケース、パスカルケース等）
+- **命名規則の統一**: `.claude/rules/coding.md` の命名規則に合わせる（ケバブケース、パスカルケース等）
 - **コーディング規約の適用**: シングルクォート、セミコロンなし、`const` 優先、`type` 使用
 - **ページ構成の統一**: `page.tsx` + `loading.tsx` + `error.tsx` の3ファイルセット
 - **`interface` → `type`**: 既存コードの `interface` 宣言を `type` に変換

@@ -146,7 +146,7 @@ import { AuthProvider } from '@/components/auth/AuthProvider'
 - `mobile-release.yml`（EAS でのビルドとストア提出）。丸ごと mobile 層のものなので、
   mobile 層の `files` に登録してある（層を外すとファイルごと消える）
 
-同じ理由で、`.claude/hooks/` や `CLAUDE.md` のような第0層（制約層）も `files` には登録しない
+同じ理由で、`.claude/hooks/` や `.claude/rules/` のような第0層（制約層）も `files` には登録しない
 （→ CLAUDE.md「プロジェクト概要」の 2 層構成）。迷ったら
 **「その層を外したときに、このファイルは消えるべきか」**で判断する。消えないなら書かない。
 

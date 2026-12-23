@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # SessionStart フック: セッション開始時に remote を最新化し、ブランチ状況を文脈に入れる。
 # 「fetch せずに古い情報のまま作業内容を確認・判断する」ことを防ぐ
-# （CLAUDE.md「Git ブランチ運用」/ .claude/docs/git-workflow.md「作業ブランチの切り方」）。
+# （.claude/rules/git.md「Git ブランチ運用」/ .claude/docs/git-workflow.md「作業ブランチの切り方」）。
 #
 # 標準出力はそのままセッションの文脈に追加される。
 

@@ -283,7 +283,7 @@ setup_branch_protection() {
 
 # release/* / hotfix/* の保護ルール設定。
 #
-# CLAUDE.md「マージルール」の「release/* への直接コミット・push は禁止」は
+# .claude/rules/git.md「マージルール」の「release/* への直接コミット・push は禁止」は
 # pre-git-guard.sh の承認確認だけでは支えられない（GitHub UI や他のクライアントからは
 # 素通りする）。release/* への push は staging デプロイを発火するため、
 # 未レビューの変更がそのまま staging に載る経路になる。サーバー側でも塞ぐ。

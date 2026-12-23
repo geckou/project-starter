@@ -770,7 +770,7 @@ run 0 'git を含まない置換は切り出さない' 'echo "$(date)"' feat/exi
 
 echo
 echo '=== #268: 同じコマンド内のブランチ切り替えを判定に使う ==='
-# フック実行時の HEAD だけで判定していたため、CLAUDE.md が勧める手順を
+# フック実行時の HEAD だけで判定していたため、.claude/rules/git.md が勧める手順を
 # 1 コマンドで書くと production 上で「直接コミット」と誤判定していた
 run 0 'checkout -b した先でのコミットは通す' \
   'git checkout -b feat/new-thing && git commit --allow-empty -m "feat: x"'
@@ -1588,7 +1588,7 @@ unset YARN_LOG
 
 # ---- session-start-questions.sh / stop-questions-reminder.sh ----
 #
-# 確認事項キュー（CLAUDE.md「自律性の境界」）を読む2つのフック。
+# 確認事項キュー（.claude/rules/workflow.md「自律性の境界」）を読む2つのフック。
 # SessionStart 側は文脈への出力が成果物なので、終了コードではなく出力を検証する。
 
 Q_START_HOOK=$REPO/.claude/hooks/session-start-questions.sh
@@ -3357,7 +3357,7 @@ echo
 echo '=== 行末の # コメントはコマンドの引数として読まない（#298）==='
 
 # コメント中の語が refspec・フラグ・分岐元として読まれ、誤った理由で止まっていた。
-# CLAUDE.md「Git ブランチ運用」のスニペット自体が行末コメントを使っている
+# .claude/rules/git.md「Git ブランチ運用」のスニペット自体が行末コメントを使っている
 run 0 'コメント中の production を push 先と読まない' \
   'git push origin feat/existing # not to production' feat/existing
 run 0 'コメント中の -n を commit -n と読まない' \

@@ -1,4 +1,4 @@
-// 共通の Prettier 設定（CLAUDE.md「コーディング規約」の「基本」）。
+// 共通の Prettier 設定（.claude/rules/coding.md「コーディング規約」）。
 //
 //   // .prettierrc.cjs
 //   const geckou = require('@geckou/prettier-config')

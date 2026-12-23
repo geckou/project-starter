@@ -10,7 +10,7 @@
 - スキャフォールド（`.claude/skills/` のスラッシュコマンド）の生成結果がそのままでは動かない
 - ルートの設定ファイル（`turbo.json`, `firebase.json`, `firestore.rules`, `.husky/`, ESLint/Prettier 設定等）に不備がある
 - CI ワークフロー（`.github/workflows/`）が壊れている / 不足している
-- `README.md` / `CLAUDE.md` / `.claude/docs/` の記述が誤っている・古い
+- `README.md` / `CLAUDE.md` / `.claude/rules/` / `.claude/docs/` の記述が誤っている・古い
 - `packages/shared` の共通ユーティリティ・型定義の問題
 
 ## 対象外
