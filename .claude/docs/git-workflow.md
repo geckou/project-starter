@@ -1162,10 +1162,10 @@ GitHub が断る）。マージは他のコマンドと繋げず単独で実行�
 （後ろの検査は見ない）。承認の画面には、それまでに
 見つかった人の判断が要る理由がすべて並ぶ。
 
-フックが通すのは「止めない」というだけで、Claude Code の権限設定が `gh pr merge` を許可していなければ
-実行前の確認はそのまま出る。確認なしで進めたい場合は、ユーザーが権限設定で許可する
-（例: このリポジトリの `settings.local.json` か、ユーザー設定の `settings.json` の `"permissions": {"allow": ["Bash(gh pr merge:*)"]}`）。
-許可していても、フックが止める（deny / ask）ものはそのまま止まる。
+`.claude/settings.json` は `"permissions": {"allow": ["Bash(gh pr merge:*)"]}` で `gh pr merge` を許可しているので、
+フックが通したマージは確認なしで実行される。許可していても、フックが止める（deny / ask）ものはそのまま止まる。
+毎回確認したい場合は、`settings.local.json` の `"permissions": {"ask": ["Bash(gh pr merge:*)"]}` で上書きする
+（ask は allow より優先される）。
 
 ## Template Sync の有効化（派生プロジェクト）
 

@@ -680,6 +680,10 @@ remote_slug() {
 
 check_pr_merge() {
   _pending_ask=''
+  # GitHub Actions 上のセッションは PR を出すところまでで止める（CLAUDE.md「PR を出して、マージまで進める」）。
+  # settings.json の許可は Actions 上の Claude にも効くので、ここで必ず止める
+  [ "${GITHUB_ACTIONS:-}" = true ] &&
+    merge_deny 'GitHub Actions 上のセッションはマージしません。PR を出したところで止めて、マージは人か手元のセッションに任せてください。'
   _line() { printf '%s\n' "$1" | sed -n "$2p"; }
   _count=$(_line "$1" 1)
   _repo=$(_line "$1" 2)

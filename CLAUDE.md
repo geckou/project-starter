@@ -231,8 +231,9 @@ PR・CI が緑・Copilot の最新レビューが最新のコミット宛てで�
 
 - **人がマージを止めたいとき**は、PR を Draft にするか、PR に行コメントを残す（未解決のスレッドがあれば
   止まる）。gh が本人のアカウントで動く構成では、自分の PR に Changes requested は付けられない
-- フックは止めないだけで許可はしない。Claude Code の権限設定で `gh pr merge` を許可していなければ、
-  マージの前に毎回確認が出る（許可するかはユーザーが決める）
+- `.claude/settings.json` は `gh pr merge` を許可している（`permissions.allow` の `Bash(gh pr merge:*)`）ので、
+  条件が揃ったマージは確認なしで進む。フックが止めるもの（deny / ask）は、許可していてもそのまま止まる。
+  毎回確認したいなら、`settings.local.json` の `permissions.ask` に同じ行を書く
 
 ## テスト方針
 
