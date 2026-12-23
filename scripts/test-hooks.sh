@@ -770,7 +770,7 @@ run 0 'git を含まない置換は切り出さない' 'echo "$(date)"' feat/exi
 
 echo
 echo '=== #268: 同じコマンド内のブランチ切り替えを判定に使う ==='
-# フック実行時の HEAD だけで判定していたため、CLAUDE.md が勧める手順を
+# フック実行時の HEAD だけで判定していたため、.claude/rules/git.md が勧める手順を
 # 1 コマンドで書くと production 上で「直接コミット」と誤判定していた
 run 0 'checkout -b した先でのコミットは通す' \
   'git checkout -b feat/new-thing && git commit --allow-empty -m "feat: x"'

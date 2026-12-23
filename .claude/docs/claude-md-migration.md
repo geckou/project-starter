@@ -33,7 +33,7 @@ CLAUDE.md の `## ` 見出しを、次の表で仕分ける。
 「アーキテクチャパターン」など、今は無いものもある）。過去の版に出てきた見出しの一覧は次で出る。
 
 ```sh
-git -C <テンプレートの clone> log -p --format= -- CLAUDE.md | sed -n 's/^[+ -]\(## .*\)/\1/p' | sort -u
+git -C <テンプレートの clone> log -p --format= origin/production -- CLAUDE.md | sed -n 's/^[+ -]\(## .*\)/\1/p' | sort -u
 ```
 
 ## 3. 写しに派生が手を入れた箇所を拾う
@@ -44,7 +44,7 @@ git -C <テンプレートの clone> log -p --format= -- CLAUDE.md | sed -n 's/^
 
 ```sh
 # テンプレートの CLAUDE.md に過去に出てきた行の一覧
-git -C <テンプレートの clone> log -p --format= -- CLAUDE.md | sed -n 's/^[+ ]//p' | sort -u > /tmp/template-claude-md-lines
+git -C <テンプレートの clone> log -p --format= origin/production -- CLAUDE.md | sed -n 's/^[+ ]//p' | sort -u > /tmp/template-claude-md-lines
 # 派生の CLAUDE.md のうち、その一覧に無い行
 grep -vxFf /tmp/template-claude-md-lines CLAUDE.md
 ```
@@ -59,9 +59,8 @@ grep -vxFf /tmp/template-claude-md-lines CLAUDE.md
 ```sh
 # 派生の CLAUDE.md を最初にコミットした日の、テンプレートの CLAUDE.md と比べる
 since=$(git log --reverse --format=%cI -- CLAUDE.md | head -1)
-base=$(git -C <テンプレートの clone> rev-list -1 --before="$since" origin/production)
-: "${base:?作成日より前のテンプレートの版が見つからない}"
-git -C <テンプレートの clone> show "$base:CLAUDE.md" | diff - CLAUDE.md
+base=$(git -C <テンプレートの clone> rev-list -1 --first-parent --before="$since" origin/production)
+[ -n "$base" ] && git -C <テンプレートの clone> show "$base:CLAUDE.md" | diff -u - CLAUDE.md
 ```
 
 消した行がテンプレートの側で後から消えたものでなければ、派生の方針として「共通ルールの上書き」に
