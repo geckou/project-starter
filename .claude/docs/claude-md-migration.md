@@ -11,7 +11,9 @@ CLAUDE.md の書き換えは派生プロジェクトの方針に触れるので�
 ## 1. 前提
 
 - `.claude/rules/` が届いている（Template Sync の PR をマージ済み）
-- テンプレート（`geckou/project-starter`）を手元に clone してある（3. で過去の文面と比べるため）
+- テンプレート（`geckou/project-starter`）を履歴ごと手元に clone してある（3. で過去の文面と比べるため。
+  `git -C <テンプレートの clone> rev-parse --is-shallow-repository` が `false` になること。浅い clone だと
+  過去の版の行が無く、写しの全行が「派生独自」に見える）
 
 ## 2. 写しの節と固有の節を分ける
 
@@ -43,6 +45,20 @@ grep -vxFf /tmp/template-claude-md-lines CLAUDE.md
 出てきた行のうち、写しの節にあるもの（マージを人に限る、触ってはいけないディレクトリ、独自のコマンドなど）は、
 消さずに次の 4. で「共通ルールの上書き」へ移す。一覧にある行（テンプレートの文面そのまま）は消してよい。
 
+この比べ方は**足した行・書き換えた行**しか拾えない。派生が写しから**行を消して**決めた方針（自律性の境界の
+1 段目から項目を外して、AI に任せる範囲を狭めた、など）は出てこない。消した行は、作った時期に近い版の
+テンプレートの CLAUDE.md と `diff` を取り、`-` の行で確かめる。
+
+```sh
+# 派生の CLAUDE.md を最初にコミットした日の、テンプレートの CLAUDE.md と比べる
+since=$(git log --reverse --format=%cI -- CLAUDE.md | head -1)
+base=$(git -C <テンプレートの clone> rev-list -1 --before="$since" origin/production)
+git -C <テンプレートの clone> show "$base:CLAUDE.md" | diff - CLAUDE.md
+```
+
+消した行がテンプレートの側で後から消えたものでなければ、派生の方針として「共通ルールの上書き」に
+「〜は適用しない」の形で書く。
+
 ## 4. CLAUDE.md を書き換える
 
 - 2. で写しとした節を削る
@@ -51,7 +67,9 @@ grep -vxFf /tmp/template-claude-md-lines CLAUDE.md
 - 冒頭の説明文を、テンプレートの今の CLAUDE.md の冒頭に合わせる（共通ルールは `.claude/rules/` にあり、
   ここにはプロジェクト固有の情報だけを書く、という説明）
 - billing 層を残している場合は、`layers.json`（同期の対象外）の billing の `replace` のうち `"file": "CLAUDE.md"` の
-  ものを `"file": ".claude/rules/tooling.md"` に直す（`.claude/docs/billing.md` の行は `tooling.md` に移っている）
+  ものを見直す（決済の手順書 `billing.md` の行は `tooling.md` に移っている）。同じ find で
+  `"file": ".claude/rules/tooling.md"` のものが既にあれば（同期のときに足されていれば）CLAUDE.md のほうを消し、
+  無ければ `file` を `.claude/rules/tooling.md` に書き換える
 - `yarn check:docs` と `node scripts/check-layers.mjs` で、参照切れと層マニフェストの食い違いが無いことを確かめる
 
 ## 5. PR にする
