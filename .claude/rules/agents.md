@@ -66,7 +66,11 @@ git worktree を作る（`.gitignore` に入れてある）。
   `git switch --no-track -c <種類>/<名前> origin/production`（種類は `feat` `fix` `docs` など）で作業ブランチを切る（QA 修正の `fix/*` は
   `git branch -r --list 'origin/release/*'` で対象を確かめ、その `release/*` から切る）。`pre-git-guard.sh` は、
   直近に fetch していない worktree（FETCH_HEAD は worktree ごとに別）でのブランチ作成や、`worktree-*` からの
-  分岐を止める（フックはコマンドを実行するディレクトリで判定するので、worktree の中で実行する）
+  分岐を止める
+- **worktree での git コマンドは `git -C <worktree の絶対パス> …` の形で実行する。** フックが判定に使う
+  ディレクトリ（フックのプロセスの cwd）が、サブエージェントの worktree になるとは限らない。`git -C` で
+  場所を書けば、フックは worktree の側のブランチと FETCH_HEAD で判定する。fetch はブランチを切るコマンドと
+  `&&` で繋がず、別のコマンドとして先に実行する（繋ぐと、フックは fetch の前の状態で判定する）
 - 既にあるブランチの続き（PR の指摘への対応など）は、worktree の中で `git switch <そのブランチ>` する。
   前のエージェントの worktree がそのブランチを握っていると切り替えられないので、先に `git worktree list` で
   確かめ、握られていれば前のエージェントに続きを頼む
