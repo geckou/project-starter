@@ -21,6 +21,7 @@ cd "$(dirname "$0")/.."
 # そして「作ってはいけないもの」として名指しで説明しているパス
 # （apps/web/.env.production → .claude/docs/architecture.md）
 ALLOW_MISSING='
+.claude/worktrees/
 apps/functions/.env
 apps/functions/.env.local
 apps/functions/.secret.local

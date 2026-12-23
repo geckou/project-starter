@@ -45,14 +45,27 @@ git worktree を作る（`.gitignore` に入れてある）。
 
 - 1 つの worktree・1 つのブランチを触るのは、1 つのサブエージェントだけ。同じ PR の続き（指摘への対応など）は、
   そのブランチを持っているエージェントに頼むか、前のエージェントが終わってから次を起動する
-- worktree は、既定ではリモートの既定ブランチ（`production`）から作られる。メインで作りかけの変更の上で
-  作業させたいときは、先にコミットして push するか、設定の `worktree.baseRef` を `"head"` にする
-- `.env` など gitignore されたファイルは worktree にコピーされない。要るなら `.worktreeinclude` に書く
+- worktree は、既定ではリモートの既定ブランチ（`production`）から作られ、`worktree-<名前>` のような
+  ブランチになっている。**そのまま PR にしない。** worktree の中で `git fetch origin --prune` をしてから
+  `git switch -c feat/<名前> origin/production` で作業ブランチを切る（`pre-git-guard.sh` は fetch していない
+  worktree や、`worktree-*` からの分岐を止める）
+- メインで作りかけの変更の上で作業させたいときは、メインでコミットしたうえで、設定の `worktree.baseRef` を
+  `"head"` にする（push しただけでは入らない。未コミットの変更は入らない）
+- worktree は新しいチェックアウトなので、`node_modules` やビルド済みの `packages/*/dist` が無い。DoD の前に
+  worktree の中で `yarn install` とビルドをする。`.env.local` など gitignore されたファイルはコピーされないので、
+  要るなら `.worktreeinclude` に書く（例: `apps/web/.env.local`）
+- 同じブランチは 2 つの worktree で同時に開けない。メインがそのブランチを checkout しているときは、
+  メインで別のブランチに移ってから任せる
 - 読むだけのサブエージェント（調べもの・レビュー）は worktree なしでよい
 
 ## フックとの関係
 
 - `pre-git-guard.sh`（コミット・push・マージの関門）は、サブエージェントのコマンドにもかかる
-- Stop フック（DoD・ロードマップ・確認事項・PR の確認）は、メインのセッションが応答を終えたときにだけ動き、
-  サブエージェントの終了では動かない。**実装を任されたサブエージェントは、終える前に DoD を自分で通し、
-  確認事項を積んだら結果に書いて返す**（メインがユーザーに伝える）
+- Stop フック（DoD・ロードマップ・確認事項・PR の確認）は、メインのセッションが応答を終えたときにだけ動く。
+  サブエージェントの終了は別のイベント（`SubagentStop`）で、これらのフックは登録していない。メインの Stop フックは
+  メインの作業ツリーしか見ないので、worktree での作業は見えない。そこで、**実装を任されたサブエージェントは、
+  終える前に次を自分で済ませる**
+  - DoD を通す（`.claude/rules/workflow.md`「機能の完了条件（Definition of Done）」）
+  - 機能の状態が変わったら `roadmap.md` を更新する
+  - push したら PR を出す（→ `.claude/rules/merge-flow.md`）
+  - 確認事項を積んだら、結果に書いて返す（メインがユーザーに伝える）
