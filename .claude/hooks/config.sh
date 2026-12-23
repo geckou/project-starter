@@ -39,7 +39,9 @@ HOOK_QUESTIONS_FILE=${HOOK_QUESTIONS_FILE:-'.claude/docs/questions.md'}
 # 確認事項キューと同じく、ドキュメントを外部サービスで持つ派生でもここだけはリポジトリ内に置く前提
 HOOK_ROADMAP_FILE=${HOOK_ROADMAP_FILE:-'.claude/docs/roadmap.md'}
 
-# PR の有無を見る stop-pr-reminder.sh が使うリモート名と、マージ先のブランチ。
+# PR の有無を見る stop-pr-reminder.sh と、PR のマージの関門（pre-git-guard.sh）が使う
+# リモート名と既定ブランチ。pre-git-guard.sh は、派生プロジェクトでこのブランチへの
+# マージをリリース（人が判断する）として扱う。
 # 派生プロジェクトが既定ブランチを main にしている場合はここを変える
 HOOK_PR_REMOTE=${HOOK_PR_REMOTE:-'origin'}
 HOOK_PR_BASE_BRANCH=${HOOK_PR_BASE_BRANCH:-'production'}

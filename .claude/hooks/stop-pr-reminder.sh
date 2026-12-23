@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Stop フック: push 済みの作業に PR が無いまま終わるのを止める。
 #
-# CLAUDE.md「PR は出す、マージは人が決める」は文章だけで支えられていて、
+# CLAUDE.md「PR を出して、マージまで進める」の PR を出す段は文章だけで支えられていて、
 # push しただけで終えると、作業が「レビューできない場所」に置かれたまま残る。
 # 手元の未コミットと違って外からは見えないので、気付くのは次のセッションになる。
 #
@@ -101,7 +101,7 @@ open_prs=$(gh pr list --repo "$repo" --head "$branch" --state open \
 [ "$open_prs" -gt 0 ] 2>/dev/null && pass
 
 # open な PR が無くても、マージ済みの PR の先端がいまのブランチの先端と同じなら、
-# 出した PR はもう人が判断済みで、その後に push したものも無い。QA 修正の
+# 出した PR はもうマージ済みで、その後に push したものも無い。QA 修正の
 # fix/* → release/* はこの形で、release/* → 既定ブランチがまだなので上の ahead は
 # 0 にならない（#426）。PR の base は問わない（production へ squash merge した後に
 # ブランチを消していない場合も同じ扱い）。base の祖先かどうかでは見ない: squash merge だと先端は
@@ -111,5 +111,5 @@ merged_heads=$(gh pr list --repo "$repo" --head "$branch" --state merged \
   --json headRefOid --jq '.[].headRefOid' 2>/dev/null) || pass
 printf '%s\n' "$merged_heads" | grep -qxF "$tip" && pass
 
-echo "'$branch' は $remote へ push 済み（$remote/$base へ未マージのコミット ${ahead} 件）ですが、open な PR も、先端がいまのブランチと同じマージ済みの PR もありません。CLAUDE.md「PR は出す、マージは人が決める」に従い、PR を作成してから終了してください（DoD とセルフレビューを通したうえで、何を確認してほしいかを本文に書く）。まだ PR にできない状態なら、その理由をユーザーに伝えてください。" >&2
+echo "'$branch' は $remote へ push 済み（$remote/$base へ未マージのコミット ${ahead} 件）ですが、open な PR も、先端がいまのブランチと同じマージ済みの PR もありません。CLAUDE.md「PR を出して、マージまで進める」に従い、PR を作成してから終了してください（DoD とセルフレビューを通したうえで、何を確認してほしいかを本文に書く）。まだ PR にできない状態なら、その理由をユーザーに伝えてください。" >&2
 block

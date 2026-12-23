@@ -328,10 +328,13 @@ yarn firebase:emulators
 | **判断が要ること** | `.claude/docs/questions.md` に積み、その作業を保留して別の作業へ移る | 空き時間に `/questions` でまとめて答える |
 | **今の PR に混ぜたくない問題** | Issue に切って、あとで自分で対応する | 見えていればよい |
 | 取り消せない操作（デプロイ・本番データ・force push） | その場で止めて聞く | 判断する |
+| リリース（本番に出す PR など） | PR を出してレビューを回し、マージの手前で止める | マージする |
 
-作業が一区切りしたら、**確認を待たずに push して PR を出す**。人がやるのはマージの判断だけ。
-PR は DoD（type-check / lint / test）とセルフレビュー（`/review`）を通してから出るので、
-自動レビューの指摘も含めて片付いた状態で届く。
+作業が一区切りしたら、**確認を待たずに push して PR を出し、リリース以外はマージまで進める**。
+PR は DoD（type-check / lint / test）とセルフレビュー（`/review`）を指摘がなくなるまで回してから出し、
+Copilot のレビューも指摘がなくなるまで回し、CI が緑ならマージする（確認なしで進めたいときは、
+Claude Code の権限設定で `gh pr merge` を許可する）。人がやるのはリリース
+（本番に出す PR など）と、人の判断が要って止まったものの判断だけ（[CLAUDE.md](CLAUDE.md)「PR を出して、マージまで進める」）。
 
 **進められる作業が尽きたら、そこで聞く。** キューは待ち行列であって逃げ場ではない。
 
@@ -361,7 +364,7 @@ PR は DoD（type-check / lint / test）とセルフレビュー（`/review`）�
 | 機能 | セットアップ |
 |---|---|
 | PR 自動レビュー / `@claude` メンション | リポジトリの Secrets に `ANTHROPIC_API_KEY` を登録（未登録ならスキップされる）。`.github/workflows/claude.yml` |
-| Copilot の自動レビュー | `.github/rulesets/copilot-review.json` を `gh api` で 1 回取り込む。以後は PR を開くだけでレビューが走る（[`.claude/docs/git-workflow.md`](.claude/docs/git-workflow.md)） |
+| Copilot の自動レビュー | `.github/rulesets/copilot-review.json` を `gh api` で 1 回取り込む。以後は PR を開くだけでレビューが走る（直して push したあとの再レビューは依頼する）（[`.claude/docs/git-workflow.md`](.claude/docs/git-workflow.md)） |
 | テンプレート更新の取り込み | GitHub App（Variables に `TEMPLATE_SYNC_APP_CLIENT_ID`、Secrets に `TEMPLATE_SYNC_APP_PRIVATE_KEY`）か PAT（Secrets に `TEMPLATE_SYNC_TOKEN`）を登録する。`GITHUB_TOKEN` が起こしたイベントはワークフローを起動しないため、どちらも未登録だと作られた PR で CI が 1 つも走らない。App なら同期 PR の作成者が bot になり、個人アカウントにも PAT の期限にも縛られない。取り込み対象外は `.templatesyncignore` で管理。手順は [`.claude/docs/git-workflow.md`](.claude/docs/git-workflow.md)「Template Sync の有効化」 |
 | CI をテンプレート参照にする | 派生側は `uses: geckou/project-starter/.github/workflows/ci.yml@v1` の 1 行だけ持つ。チェック内容の修正が取り込み作業ゼロで届く（[`.claude/docs/git-workflow.md`](.claude/docs/git-workflow.md)） |
 | 依存更新（Renovate） | `renovate.json5` がテンプレートの preset を参照する。Renovate の GitHub App のインストールが前提（[`.claude/docs/dependencies.md`](.claude/docs/dependencies.md)） |

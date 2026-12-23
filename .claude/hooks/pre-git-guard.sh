@@ -5,9 +5,19 @@
 # 機械的に白黒つく違反は deny（exit 2 でブロック。Claude が自力で直して再実行できる）、
 # 例外がありうる操作は ask（ユーザーに承認を求める）で扱う。
 
-command -v jq >/dev/null 2>&1 || exit 0
-
 input=$(cat)
+
+# jq が無いとコマンドを読めないので、フック全体が何もしない。ただし PR のマージだけは
+# 確かめずに通すと取り返しがつかないので、マージらしい語があればユーザーの承認を求める
+# （確かめられないものは ask。理由の文は固定なので jq を使わずに出す）
+if ! command -v jq >/dev/null 2>&1; then
+  if printf '%s' "$input" | grep -Eq 'pr([[:space:]]|\\|\\n|\\t)+merge|pulls/[^/"]*/merge|auto_merge|mergePullRequest'; then
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"PR のマージを止めました: jq が無いため、条件（リリースでないこと・CI・Copilot のレビュー）を確かめられません。マージしてよいかはユーザーが決めます（CLAUDE.md「PR を出して、マージまで進める」）。"}}'
+    exit 0
+  fi
+  exit 0
+fi
+
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
 
 [ -z "$cmd" ] && exit 0
@@ -555,8 +565,343 @@ while [ "$unwrap_count" -lt 3 ]; do
   unwrap_count=$((unwrap_count + 1))
 done
 
+# gh pr merge の可否を決める（CLAUDE.md「PR を出して、マージまで進める」）。
+# 引数は下の awk が出す 13 行（該当した数 / --repo / PR の指定 / --admin / 前置きの VAR=値 /
+# --delete-branch / --match-head-commit の値 / gh api 経由 / ほかのコマンドの有無 /
+# 読めない書き方 / コミットの件名・本文の上書き / squash 以外のマージ方法 / --auto）。
+# 通してよければ戻り、そうでなければ deny か ask で終わる（下の merge_deny / merge_ask）。
+# **確かめられないときは必ず ask に倒す**
+# （gh が無い・未認証・API の失敗・出力が読めない）。通すのは条件を全部確かめられたときだけ。
+#
+# 検出しない形: gh の alias、gh 以外の HTTP クライアントからマージの API を叩く形、
+# 中身を静的に読めない eval・置換の出力をコマンドにする形、文字列をシェルへパイプで流す形
+# （echo '…' | sh）、GitHub MCP など Bash 以外の
+# ツールでのマージ（このフックは Bash にしか掛からない）。jq が無い環境では、マージらしい語のあるコマンドに冒頭でまとめて承認を求める
+#
+# 止め方は 2 通り。Claude が待つか直せば解消するもの（CI の実行中、Copilot の指摘、
+# コマンドの書き方）は merge_deny（exit 2。理由が Claude に返り、直して実行し直せる）。
+# 人の判断が要るもの（リリース・他人の PR・Needs a closer look）と確かめられないものは
+# merge_ask（ユーザーに承認を求める）
+merge_ask() {
+  # 持ち越していた人の判断が要る理由も、すべて承認の画面に出す
+  if [ -n "${_pending_ask:-}" ] && [ "$1" != "$_pending_ask" ]; then
+    set -- "$1
+ほかに、人の判断が要る理由:
+$_pending_ask"
+  fi
+  ask "PR のマージを止めました: $1
+リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑なら AI がマージしてよい（CLAUDE.md「PR を出して、マージまで進める」）。これは人の判断が要るか、フックが確かめられない場合です。マージしてよいかはユーザーが決めます。"
+}
+
+# 人の判断が要る理由は、見つけた時点では ask にせず最後まで持ち越す。後ろに Claude が直せる
+# 理由（CI が赤い・Copilot の指摘）があれば、そちらを先に deny で返すため。ユーザーが
+# 「リリースだから」と承認したつもりで、赤い CI までまとめて通さないようにする。
+# 確かめられない理由（API の失敗など）は後ろの検査ができないので、その場で ask にする
+merge_ask_later() {
+  if [ -n "$_pending_ask" ]; then
+    _pending_ask="$_pending_ask
+$1"
+  else
+    _pending_ask=$1
+  fi
+}
+
+merge_deny() {
+  printf '%s\n%s\n' "PR のマージを止めました: $1" \
+    'リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑ならマージしてよい（CLAUDE.md「PR を出して、マージまで進める」）。上の理由を直すか待ってから実行し直してください。自分では解消できない理由なら、マージせずにユーザーへ伝えてください。' >&2
+  exit 2
+}
+
+# git の remote URL から「ホスト owner/repo」を出す（stop-pr-reminder.sh と同じ読み方）
+remote_slug() {
+  _ru=$(git -C "${CLAUDE_PROJECT_DIR:-.}" remote get-url "$1" 2>/dev/null) || return 1
+  _rh=$(printf '%s' "$_ru" |
+    sed -n -e 's#^git@\([^:]*\):.*#\1#p' -e 's#^ssh://\([^/]*\)/.*#\1#p' \
+      -e 's#^[a-z][a-z0-9+.-]*://\([^/]*\)/.*#\1#p' | head -1)
+  _rh=${_rh#*@}
+  _rp=$(printf '%s' "$_ru" |
+    sed -e 's#^git@[^:]*:#/#' -e 's#^ssh://[^/]*/#/#' \
+      -e 's#^[a-z][a-z0-9+.-]*://[^/]*/#/#' -e 's#\.git$##' -e 's#^/##')
+  case $_rp in (*/*/*|'') return 1 ;; (*/*) ;; (*) return 1 ;; esac
+  [ -n "$_rh" ] || return 1
+  printf '%s %s\n' "$_rh" "$_rp"
+}
+
+check_pr_merge() {
+  _pending_ask=''
+  _line() { printf '%s\n' "$1" | sed -n "$2p"; }
+  _count=$(_line "$1" 1)
+  _repo=$(_line "$1" 2)
+  _selector=$(_line "$1" 3)
+  _admin=$(_line "$1" 4)
+  _env=$(_line "$1" 5)
+  _delete=$(_line "$1" 6)
+  _match=$(_line "$1" 7)
+  _api=$(_line "$1" 8)
+  _others=$(_line "$1" 9)
+  _unknown=$(_line "$1" 10)
+  _message=$(_line "$1" 11)
+  _nonsquash=$(_line "$1" 12)
+  _auto=$(_line "$1" 13)
+
+  [ "$_api" = 1 ] && merge_deny 'gh api でマージの API を直接叩く形は、条件を確かめられません。`gh pr merge` を使ってください。'
+  [ "$_count" = 1 ] || merge_deny '1 つのコマンドで複数の PR をマージしようとしています。1 件ずつ実行してください。'
+  [ "$_unknown" = 1 ] && merge_deny 'マージのコマンドに、このフックが読めない書き方（知らないフラグ・束ねた短縮フラグ・コマンドの位置にない gh など）があります。`gh pr merge <番号> --squash --match-head-commit <SHA>` の形で単独で実行してください。'
+  [ "$_auto" = 1 ] && merge_deny '--auto（自動マージの予約）は使わないでください。予約したあとの push までマージされ、確かめた先端と変わりうる。CI を待ってから --auto なしで実行してください。'
+  [ "$_others" = 1 ] && merge_deny 'マージは他のコマンドと繋げずに単独で実行してください（同じコマンドの中で push などをすると、確かめた PR とマージする PR がずれる。$(…) の置換も別のコマンドとして数えるので、SHA は値をそのまま書く）。'
+  [ "$_admin" = 1 ] && merge_deny '--admin はブランチ保護（必須チェック・承認）を迂回します。'
+  [ "$_delete" = 1 ] && merge_deny '--delete-branch はブランチの削除を伴います（ブランチの削除はユーザーに確認する操作）。外して実行してください。'
+  [ "$_env" = 1 ] && merge_deny '前置きの VAR=値 / env は gh の向き先を変えうるため、どの PR か確かめられません。外して実行してください。'
+  # 環境変数で gh / git の向き先を変えると、調べた PR とマージする PR がずれる
+  printf '%s\n' "$cmd" | grep -Eq '(GH_REPO|GH_HOST|GH_ENTERPRISE_TOKEN|GIT_DIR|GIT_WORK_TREE)' &&
+    merge_deny 'GH_REPO / GH_HOST / GIT_DIR などで向き先を変えたマージは、どの PR か確かめられません。'
+  case $_match in
+    (*'$'* | *'`'*)
+      merge_deny '--match-head-commit の値は置換ではなく、確かめた SHA をそのまま書いてください（置換の中身はフックからは読めない）。' ;;
+  esac
+  [ -n "$_match" ] ||
+    merge_deny '--match-head-commit <確かめた最新コミットの SHA> を付けて実行してください（確かめたあとに push されたコミットをマージしないため）。'
+  printf '%s' "$_match" | grep -Eqx '[0-9a-f]{40}' ||
+    merge_deny '--match-head-commit には、確かめた最新コミットの完全な SHA（40 桁）を渡してください。'
+  [ -n "${GH_REPO:-}" ] || [ -n "${GH_HOST:-}" ] &&
+    merge_ask 'GH_REPO / GH_HOST が設定された環境では、どのリポジトリの PR か確かめられません。'
+  command -v gh >/dev/null 2>&1 || merge_ask 'gh が無いため、PR の状態を確かめられません。'
+
+  _hook_dir=$(dirname "$0")
+  [ -f "$_hook_dir/config.sh" ] && . "$_hook_dir/config.sh"
+  _remote=${HOOK_PR_REMOTE:-origin}
+  _default_base=${HOOK_PR_BASE_BRANCH:-production}
+
+  # 対象はこのリポジトリの PR だけ（自律性の境界はこのリポジトリが前提）
+  _own=$(remote_slug "$_remote") || merge_ask "remote（$_remote）から owner/repo を読めませんでした。"
+
+  set -- pr view
+  [ -n "$_selector" ] && set -- "$@" "$_selector"
+  [ -n "$_repo" ] && set -- "$@" --repo "$_repo"
+  _view_err=$(mktemp "${TMPDIR:-/tmp}/pre-git-guard-merge.XXXXXX") ||
+    merge_ask '一時ファイルを作れませんでした。'
+  if ! _view=$(gh "$@" --json number,url,state,isDraft,baseRefName,headRefName,headRefOid,title,body,author,reviewDecision,latestReviews,commits,files,changedFiles,statusCheckRollup 2>"$_view_err"); then
+    # Claude Code のリモートセッション（Web 等）では GitHub の GraphQL が使えず、gh pr view が
+    # 失敗する。その環境では条件を確かめられないので、マージは人に回す（CLAUDE.md「止める条件」）
+    if grep -q 'GraphQL' "$_view_err" 2>/dev/null && grep -q '403' "$_view_err" 2>/dev/null; then
+      rm -f "$_view_err"
+      merge_ask 'この環境では GitHub の GraphQL が使えず（リモートセッションなど）、PR の状態を確かめられません。マージは人が判断します。'
+    fi
+    rm -f "$_view_err"
+    merge_ask 'gh pr view で PR の情報を取れませんでした（gh の認証・PR の指定を確認してください）。'
+  fi
+  rm -f "$_view_err"
+
+  _field() { printf '%s' "$_view" | jq -r "$1" 2>/dev/null; }
+  _number=$(_field '.number')
+  _url=$(_field '.url')
+  _state=$(_field '.state')
+  _draft=$(_field '.isDraft')
+  _base=$(_field '.baseRefName')
+  _head_ref=$(_field '.headRefName')
+  _head=$(_field '.headRefOid')
+  _title=$(_field '.title')
+  _author=$(_field '.author.login')
+  _decision=$(_field '.reviewDecision // ""')
+
+  case $_number in (''|*[!0-9]*) merge_ask 'PR の番号を読めませんでした。' ;; esac
+  [ "$_state" = OPEN ] || merge_ask "PR #$_number は open ではありません（$_state）。"
+  [ "$_draft" = false ] || merge_ask_later "PR #$_number は Draft です。"
+  [ -n "$_head" ] && [ "$_head" != null ] || merge_ask '最新のコミットを読めませんでした。'
+  [ "$_match" = "$_head" ] ||
+    merge_deny "--match-head-commit の値が PR #$_number の最新コミット（$_head）と違います。新しい push があれば、レビューと CI を確かめ直してください。"
+  # reviewDecision はレビューが必須でないブランチでは空になるので、各人の最新のレビューも見る
+  [ "$(_field '[.latestReviews[]? | select(.state == "CHANGES_REQUESTED")] | length')" = 0 ] ||
+    _decision=CHANGES_REQUESTED
+  [ "$_decision" = CHANGES_REQUESTED ] &&
+    merge_ask_later "PR #$_number に、人のレビューで変更の要求（Changes requested）が残っています。"
+
+  # URL（https://<ホスト>/<owner>/<repo>/pull/<番号>）からリポジトリを決める
+  _host=$(printf '%s' "$_url" | sed -n 's#^https://\([^/]*\)/[^/]*/[^/]*/pull/[0-9]*$#\1#p')
+  _slug=$(printf '%s' "$_url" | sed -n 's#^https://[^/]*/\([^/]*/[^/]*\)/pull/[0-9]*$#\1#p')
+  [ -n "$_host" ] && [ -n "$_slug" ] || merge_ask 'PR の URL からリポジトリを読めませんでした。'
+  _lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+  [ "$(_lower "$_host $_slug")" = "$(_lower "$_own")" ] ||
+    merge_ask_later "PR #$_number は $_slug の PR で、このリポジトリ（${_own#* }）のものではありません（remote の URL が ssh のホスト別名や改名前のままなら、それも確かめてください）。"
+
+  if [ "$_host" = github.com ]; then
+    set -- api
+  else
+    set -- api --hostname "$_host"
+  fi
+
+  # 自分（gh が認証しているアカウント）が出した PR だけ。bot（Renovate・Template Sync）や
+  # 他の人の PR は、その人の判断を経ていない
+  _me=$(gh "$@" user --jq .login 2>/dev/null) || merge_ask 'gh の認証アカウントを読めませんでした。'
+  [ -n "$_me" ] && [ "$_author" = "$_me" ] ||
+    merge_ask_later "PR #$_number の作成者（$_author）は、いま gh が認証しているアカウント（$_me）ではありません。"
+
+  # commits / files が読めない・上限（100 件）で切れているときは確かめられない
+  [ "$(_field '.commits | type')" = array ] || merge_ask 'コミットの一覧を読めませんでした。'
+  [ "$(_field '.files | type')" = array ] || merge_ask '変更ファイルの一覧を読めませんでした。'
+  _commits=$(_field '.commits | length')
+  _files=$(_field '.files | length')
+  _changed=$(_field '.changedFiles')
+  [ "$_commits" -lt 100 ] 2>/dev/null || merge_ask 'コミットが 100 件以上あり、全部を確かめられません。'
+  [ "$_files" -lt 100 ] 2>/dev/null && [ "$_files" = "$_changed" ] ||
+    merge_ask '変更ファイルの一覧が全部取れていません（100 件以上、または件数が合わない）。'
+
+  # --- リリースは人が決める ---
+  if [ "$(_lower "$_slug")" = geckou/project-starter ]; then
+    # テンプレート本体には release フローが無く、作業の PR は production へ直接出す。
+    # ここでの「リリース」は、外向きの版を決める判断が要るもの（破壊的変更・公開パッケージの version）
+    [ "$_base" = "$_default_base" ] ||
+      merge_ask_later "PR #$_number のマージ先（$_base）は $_default_base ではありません。"
+    # squash コミットの件名・本文は release-tag.yml の破壊的変更ゲートが読む。上書きされると
+    # ここで見た文面と変わる
+    [ "$_nonsquash" = 1 ] &&
+      merge_deny '--merge / --rebase ではなく --squash でマージしてください（release-tag.yml の破壊的変更ゲートは squash コミットの件名を読む）。'
+    [ "$_message" = 1 ] &&
+      merge_deny '--subject / --body / --body-file で squash コミットの文面を上書きしています（破壊的変更の判定が変わりうる）。外して実行してください。'
+    _field '.body // ""' | grep -Eq '^BREAKING[ -]CHANGE:' &&
+      merge_ask_later "PR #$_number の本文に BREAKING CHANGE: があり、v1 タグの扱いの判断（リリース）が要ります。"
+    printf '%s\n' "$_title" | grep -Eq '^[a-zA-Z]+(\([^)]*\))?!:' &&
+      merge_ask_later "PR #$_number は破壊的変更（タイトルの type!:）で、v1 タグを進めるか次のメジャーを切るかの判断（リリース）が要ります。"
+    _field '.commits[] | (.messageHeadline, .messageBody)' |
+      grep -Eq '^([a-zA-Z]+(\([^)]*\))?!:|BREAKING[ -]CHANGE:)' &&
+      merge_ask_later "PR #$_number のコミットに破壊的変更の書式（type!: / BREAKING CHANGE:）があり、v1 タグの扱いの判断（リリース）が要ります。"
+    _field '.files[].path' | grep -Eq '^packages/[^/]+/package\.json$' &&
+      merge_ask_later "PR #$_number は packages/*/package.json を変えています。version を上げていればマージで npm へ公開される（リリース）ため、人が判断します。"
+  else
+    # 派生プロジェクト: AI がマージしてよいのは release/* へ入れる PR だけ。
+    # 既定ブランチ（production）へのマージは本番デプロイを発火するリリース
+    [ "$_base" = "$_default_base" ] &&
+      merge_ask_later "PR #$_number は $_default_base へのマージ（$_head_ref → $_default_base。本番に出すリリース）です。"
+    case $_base in
+      (release/*) ;;
+      (*) merge_ask_later "PR #$_number のマージ先（$_base）は release/* ではありません。" ;;
+    esac
+  fi
+
+  # --- CI ---
+  # チェックが 1 つも無いのは「まだ走っていない」とみなす（このテンプレートの CI は
+  # production / release/** / hotfix/** 向けの PR で必ず起動し、paths-ignore を持たない）
+  # 同じコミットに同じチェックが何度も走ったとき（PR タイトルの修正で pr-title-lint が
+  # 走り直すなど）は、チェックごとに最新の 1 件だけを見る（gh pr checks と同じ扱い）
+  _checks=$(_field '[.statusCheckRollup[]?
+      | . + {key: (if .__typename == "StatusContext" then "status:" + (.context // "")
+          else "check:" + (.workflowName // "") + "/" + (.name // "") end)}]
+    | group_by(.key)
+    # 実行中を最優先、SKIPPED は最後（スキップされた後の起動で、前の失敗が隠れないように）
+    | map(max_by(if .__typename == "CheckRun" and .status != "COMPLETED" then "9999"
+        elif .__typename == "StatusContext" and .state == "PENDING" then "9999"
+        elif .conclusion == "SKIPPED" then "0000" + (.startedAt // "")
+        else "1" + (.startedAt // "") end))
+    | [.[] | if .__typename == "StatusContext" then .state
+        elif .status == "COMPLETED" then .conclusion else "PENDING" end]')
+  [ -n "$_checks" ] && [ "$_checks" != null ] || merge_ask 'CI の結果を読めませんでした。'
+  [ "$(printf '%s' "$_checks" | jq 'length' 2>/dev/null)" -gt 0 ] 2>/dev/null ||
+    merge_deny "PR #$_number の CI がまだ 1 つも結果を出していません。終わるのを待ってください。"
+  _not_green=$(printf '%s' "$_checks" | jq -r '[.[] | select(. != "SUCCESS" and . != "SKIPPED" and . != "NEUTRAL")] | length' 2>/dev/null)
+  [ "$_not_green" = 0 ] ||
+    merge_deny "PR #$_number の CI に緑でないチェックがあります（失敗・実行中を含む）。直すか、終わるのを待ってください。"
+
+  # --- Copilot のレビュー ---
+  # 最新のレビューが最新のコミットに対するもので、行への指摘が 0 件、総評が
+  # 「Approval recommended」か「generated no (new) comments」であること（それ以外の総評は
+  # 確かめられないものとして止める）。指摘を直して push したらレビューは古くなるので、
+  # もう一度依頼する（.claude/docs/git-workflow.md「PR を出してからマージまで」）。
+  # 1 ページ（100 件）が埋まっていたら、最新が次のページにありうるので確かめられないとする
+  _reviews_count=$(gh "$@" "repos/$_slug/pulls/$_number/reviews?per_page=100" --jq 'length' 2>/dev/null) ||
+    merge_ask 'Copilot のレビューを読めませんでした。'
+  [ "$_reviews_count" -lt 100 ] 2>/dev/null ||
+    merge_ask "PR #$_number のレビューが 100 件以上あり、最新の Copilot のレビューを確かめられません。"
+  _review=$(gh "$@" "repos/$_slug/pulls/$_number/reviews?per_page=100" \
+    --jq '[.[] | select(.user.login == "copilot-pull-request-reviewer[bot]")] | last | if . == null then "" else "\(.id) \(.commit_id)" end' 2>/dev/null) ||
+    merge_ask 'Copilot のレビューを読めませんでした。'
+  [ -n "$_review" ] ||
+    merge_deny "PR #$_number に Copilot のレビューがありません。届くまで待ってください（数分かかる。15 分来なければ 1 度だけ依頼し直す）。Copilot code review を入れていない構成なら、マージせずにユーザーへ伝えてください。"
+  _review_id=${_review%% *}
+  _review_commit=${_review#* }
+  [ "$_review_commit" = "$_head" ] ||
+    merge_deny "PR #$_number の Copilot の最新レビューは古いコミットに対するものです。指摘を直したあとは、もう一度 Copilot にレビューを依頼してください。"
+  # 未解決のレビューのスレッド。Copilot は再レビューで同じ指摘を繰り返さないので、最新の
+  # レビューだけを見ても前の回の指摘が残っているかは分からない。resolve していないスレッドを
+  # 3 つに分ける（outdated かどうかは見ない。指摘した行が変わっただけで直ったとは限らない）:
+  #   human    人（User）が始めたスレッド。PR の作成者と同じアカウントでも数える（Mac の
+  #            セッションは本人のアカウントで動くので、本人のコメントもここに入る。Claude は
+  #            スレッドを自分から始めない）→ 人の問いかけなので人（ask）
+  #   disputed bot（Copilot・Claude の自動レビューなど）の指摘に返信がある（同意できずに
+  #            理由を返した）→ 退けるかは人（ask）
+  #   fix      bot の指摘で、誰も返信していない → 直して resolve（deny）
+  _owner=${_slug%%/*}
+  _name=${_slug#*/}
+  _threads=$(gh "$@" graphql \
+    -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { totalCount nodes { isResolved isOutdated comments(first: 1) { totalCount nodes { author { __typename login } } } } } } } }' \
+    -f owner="$_owner" -f name="$_name" -F number="$_number" 2>/dev/null) ||
+    merge_ask 'レビューのスレッドを読めませんでした。'
+  _thread_counts=$(printf '%s' "$_threads" | jq -r '
+    .data.repository.pullRequest.reviewThreads
+    | if .totalCount > 100 then "many"
+      else
+        [.nodes[] | select(.isResolved | not)
+          | (.comments.nodes[0].author // {}) as $a
+          | if $a.__typename == "User" then "human"
+            elif .comments.totalCount > 1 then "disputed"
+            else "fix" end] as $k
+        | "\([$k[] | select(. == "fix")] | length) \([$k[] | select(. == "disputed")] | length) \([$k[] | select(. == "human")] | length)"
+      end' 2>/dev/null)
+  case $_thread_counts in
+    (many) merge_ask "PR #$_number のレビューのスレッドが 100 件を超えていて、全部を確かめられません。" ;;
+    ([0-9]*' '[0-9]*' '[0-9]*) ;;
+    (*) merge_ask 'レビューのスレッドを読めませんでした。' ;;
+  esac
+  _fix_threads=${_thread_counts%% *}
+  _human_threads=${_thread_counts##* }
+  _disputed_threads=${_thread_counts#* }
+  _disputed_threads=${_disputed_threads%% *}
+  [ "$_human_threads" = 0 ] ||
+    merge_ask_later "PR #$_number に、人が始めた未解決のレビューのスレッドが $_human_threads 件あります（本人のコメントを含む）。"
+  [ "$_fix_threads" = 0 ] ||
+    merge_deny "PR #$_number に、resolve していない自動レビュー（Copilot など）の指摘が $_fix_threads 件あります。直した指摘なら resolve して実行し直してください。同意できない指摘なら理由を返信して resolve せずに残し、マージせずにユーザーへ伝えてください。"
+  # 最新レビューの行への指摘のうち、返信して残したもの（disputed）より多い分は、直して push
+  # せずに resolve したもの（未解決の bot のスレッドは disputed しか残っていない）
+  _review_comments=$(gh "$@" "repos/$_slug/pulls/$_number/reviews/$_review_id/comments?per_page=100" --jq 'length' 2>/dev/null) ||
+    merge_ask 'Copilot のレビューの指摘を読めませんでした。'
+  case $_review_comments in (''|*[!0-9]*) merge_ask 'Copilot のレビューの指摘を読めませんでした。' ;; esac
+  [ "$_review_comments" -le "$_disputed_threads" ] ||
+    merge_deny "PR #$_number の Copilot の最新レビューに、返信して残したもの以外の指摘があります（$_review_comments 件中）。直して push し、もう一度レビューを依頼してください（指摘に同意できないなら、その判断はユーザーに。ユーザーが指摘を退けてスレッドを resolve した場合は、同じコミットのまま Copilot に再レビューを依頼する）。"
+  [ "$_disputed_threads" = 0 ] ||
+    merge_ask "PR #$_number に、返信して残した（同意できなかった）自動レビューの指摘が $_disputed_threads 件あります。退けてよいかはユーザーが判断します（Copilot の総評はまだ確かめていない）。"
+  [ "$_review_comments" = 0 ] ||
+    merge_deny "PR #$_number の Copilot の最新レビューに指摘が $_review_comments 件あります。直して push し、もう一度レビューを依頼してください（指摘に同意できないなら、その判断はユーザーに。ユーザーが指摘を退けてスレッドを resolve した場合は、同じコミットのまま Copilot に再レビューを依頼する）。"
+  _review_body=$(gh "$@" "repos/$_slug/pulls/$_number/reviews/$_review_id" --jq '.body' 2>/dev/null) ||
+    merge_ask 'Copilot のレビューの総評を読めませんでした。'
+  # 判定するのは総評の見出し（最初の「### 🟢 Approval recommended」などの行）だけ。
+  # 本文の要約には PR の中身が入るので、そこに同じ語があっても判定に使わない
+  _verdict=$(printf '%s\n' "$_review_body" |
+    grep -m1 -E '^#{1,6} .*(Approval recommended|Changes recommended|Needs a closer look)' || true)
+  # 旧形式（見出しの無い総評）は「Copilot reviewed … generated no (new) comments」の行
+  [ -n "$_verdict" ] || _verdict=$(printf '%s\n' "$_review_body" |
+    grep -m1 -E '^Copilot reviewed .* generated no (new )?comments' || true)
+  case $_verdict in
+    (*'Changes recommended'*)
+      merge_deny "PR #$_number の Copilot の総評が Changes recommended です。直して push し、もう一度レビューを依頼してください。" ;;
+    (*'Needs a closer look'*)
+      merge_ask_later "PR #$_number の Copilot の総評が Needs a closer look です（静的なレビューでは確かめられない点が残っている。人が判断します）。" ;;
+    (*'Approval recommended'* | 'Copilot reviewed '*) ;;
+    (*)
+      merge_ask "PR #$_number の Copilot の総評を読み取れませんでした（Approval recommended でも generated no comments でもない）。人が判断します。" ;;
+  esac
+
+  [ -n "$_pending_ask" ] && merge_ask "$_pending_ask"
+  return 0
+}
+
 # --- PR のマージ --------------------------------------------------------
-# CLAUDE.md「自律性の境界」で「その場で止めて聞く」に置いている操作。
+# CLAUDE.md「PR を出して、マージまで進める」の関門。リリース以外の PR は、
+# セルフレビューと Copilot のレビューが尽きていれば AI がマージしてよい。ここでは
+# そのうち**機械的に確かめられる条件**（リリースでないこと・CI が緑・Copilot の最新の
+# レビューが最新のコミットに対するもので、指摘が残っていないこと）を見て、満たして
+# いれば通す。Claude が直せる理由ならブロック（deny）、人の判断が要る・確かめられないときは
+# ユーザーの承認を求める（ask）。
+# セルフレビューを回したかどうかはコマンドで判定できないので、手順（/review）に置く。
+#
 # git のサブコマンドではないので、下の git 向けの絞り込みより前に見る。
 # 見るのは heredoc を落とし sh -c / eval を展開したあとの $cmd。$raw_cmd を
 # 正規表現で見ると、heredoc 本文や --body の中の行に誤反応する一方で、
@@ -565,8 +910,9 @@ done
 # クォートを保ったままトークンへ分割し、**コマンドの位置**に来た gh だけを見る。
 # こうしないと `gh pr create --body 'gh pr merge 12 でマージする'` の本文が
 # 別々のトークンとして読まれ、コマンド例を書いただけで止まる
-if printf '%s\n' "$cmd" | awk '
-  BEGIN { SQ = sprintf("%c", 39); DQ = sprintf("%c", 34); BS = sprintf("%c", 92) }
+merge_info_failed=0
+merge_info=$(printf '%s\n' "$cmd" | awk '
+  BEGIN { SQ = sprintf("%c", 39); DQ = sprintf("%c", 34); BS = sprintf("%c", 92); EOC = sprintf("%c", 3); MSG = sprintf("%c", 2) }
 
   { all = all $0 "\n" }
 
@@ -588,11 +934,32 @@ if printf '%s\n' "$cmd" | awk '
       }
 
       if (c == SQ || c == DQ) { quote = c; has_token = 1; continue }
+      # 引用の外で語の先頭に来た # から行末まではコメント（改行は残して区切りにする）
+      # 展開した sh -c / eval の中身のコメントは、展開の終わりの印（EOC）で終わる
+      if (c == "#" && !has_token) {
+        while (i + 1 <= length(all) && substr(all, i + 1, 1) != "\n" && substr(all, i + 1, 1) != EOC) i++
+        continue
+      }
+
+      # 前段がコミットメッセージの本文の行頭に付けた印。本文はデータなので行末まで飛ばす
+      if (c == MSG && (i == 1 || substr(all, i - 1, 1) == "\n")) {
+        while (i + 1 <= length(all) && substr(all, i + 1, 1) != "\n") i++
+        continue
+      }
+
+      # 行継続（\ + 改行）は語の区切りでも語の一部でもない
+      if (c == BS && substr(all, i + 1, 1) == "\n") { i++; continue }
       if (c == BS) { token = token substr(all, i + 1, 1); i++; has_token = 1; continue }
 
       if (c == " " || c == "\t") {
         if (has_token) { tokens[++n] = token; token = ""; has_token = 0 }
         continue
+      }
+
+      # 2>&1 / >&2 / &> の & はリダイレクトで、コマンドの区切りではない
+      if (c == "&" && (substr(all, i - 1, 1) == ">" || substr(all, i - 1, 1) == "<" ||
+          substr(all, i + 1, 1) == ">")) {
+        token = token c; has_token = 1; continue
       }
 
       if (c == "\n" || c == ";" || c == "&" || c == "|" || c == "(" || c == ")") {
@@ -606,38 +973,154 @@ if printf '%s\n' "$cmd" | awk '
     }
     if (has_token) tokens[++n] = token
 
-    # セグメントごとに、コマンドの位置のトークンが gh かを見る
+    # セグメントごとに、コマンドの位置のトークンが gh かを見る。
+    # 出すのは 1 行目に該当した数、続けて最初のものの --repo・PR の指定・--admin・
+    # 前置きの VAR=値・--delete-branch・--match-head-commit の値・gh api 経由かどうか・
+    # 該当したセグメント以外にコマンドがあるか（others）・読めない書き方・件名 / 本文の
+    # 上書き・squash 以外のマージ方法・--auto（check_pr_merge の冒頭と同じ順）
     start = 1
+    count = 0
+    others = 0
     for (i = 1; i <= n + 1; i++) {
       if (i <= n && tokens[i] != "\001") continue
-      if (segment(start, i - 1)) { print "1"; exit }
+      g_repo = ""; g_selector = ""; g_admin = 0; g_env = 0; g_del = 0; g_match = ""; g_api = 0
+      g_unknown = 0; g_message = 0; g_nonsquash = 0; g_auto = 0
+      if (segment(start, i - 1)) {
+        count++
+        if (count == 1) {
+          repo = g_repo; selector = g_selector; admin = g_admin; envp = g_env
+          del_branch = g_del; match_head = g_match; api = g_api; unknown = g_unknown
+          message = g_message; nonsquash = g_nonsquash; auto = g_auto
+        }
+      } else if (has_command(start, i - 1)) others = 1
       start = i + 1
     }
+    if (count > 0)
+      printf "%d\n%s\n%s\n%d\n%d\n%d\n%s\n%d\n%d\n%d\n%d\n%d\n%d\n", count, repo, selector, admin, envp, del_branch, match_head, api, others, unknown, message, nonsquash, auto
   }
 
-  # from..to が gh の PR マージなら 1
-  function segment(from, to,   i, t, positional, seen) {
+  # from..to に、展開の印以外の語があるか（= 何かのコマンドが走るか）。
+  # sh -c "…" / eval "…" は展開で中身がサブシェル ( … ) になり、包んでいた
+  # `sh -c` / `eval` だけがセグメントとして残る。これはコマンドとして数えない
+  function has_command(from, to,   i, t, words, first) {
+    words = 0
+    for (i = from; i <= to; i++) {
+      t = tokens[i]
+      gsub(EOC, "", t)
+      if (t == "") continue
+      words++
+      if (words == 1) { first = t; continue }
+      if (!(first ~ /(^|\/)(sh|bash|zsh|dash|ksh)$/ && t ~ /^-[A-Za-z]*c[A-Za-z]*$/)) return 1
+    }
+    if (words == 0) return 0
+    if (first == "eval" || (first == "}" && words == 1)) return 0
+    if (first ~ /(^|\/)(sh|bash|zsh|dash|ksh)$/ && words == 2) return 0
+    return 1
+  }
+
+  # 語が gh か（パス付きの /usr/bin/gh も含む）
+  function is_gh(t) { return t ~ /(^|\/)gh$/ }
+
+  # from..to のどこかに、gh … pr merge の並びがあるか（コマンドの位置かどうかを問わない）。
+  # `if gh pr merge …` / `xargs gh pr merge` / `{ gh pr merge …; }` のような、コマンドの
+  # 位置を読み切れない形を拾う。引用した文字列は 1 語のままなので、--body の本文には当たらない
+  # バッククォートの置換（`gh pr merge …`）の gh も数える。gh より後ろに merge の語があれば
+  # マージとみなす（-R の値などで位置引数の数え方がずれても取りこぼさないよう、粗く見る）
+  function loose_merge(from, to,   k, j) {
+    for (k = from; k <= to; k++) {
+      if (!(is_gh(tokens[k]) || tokens[k] ~ /`gh$/)) continue
+      for (j = k + 1; j <= to; j++) {
+        if (tokens[j] == "api") return api_merge(j, to)
+        if (tokens[j] == "merge") return 1
+      }
+    }
+    return 0
+  }
+
+  # gh api でマージの API を叩く形（REST の PUT …/pulls/<番号>/merge、GraphQL の
+  # mergePullRequest / enablePullRequestAutoMerge）
+  # REST は書き込み（-X / --method が GET 以外、または -f / -F / --input でフィールドを渡して
+  # gh が POST にするとき）だけを数え、マージ済みかを見る GET は通す
+  # 見るのはエンドポイント（api の後ろの最初の位置引数）と GraphQL の query だけ。返信の本文
+  # （-f body=…）にこれらの語があってもマージではない
+  function api_merge(from, to,   k, hit, method, fields, endpoint, t) {
+    hit = 0; method = ""; fields = 0; endpoint = ""
+    # api の語の位置から読む（呼び出し側によって from は gh のこともある）
+    while (from <= to && tokens[from] != "api") from++
+    for (k = from + 1; k <= to; k++) {
+      t = tokens[k]
+      if (t == "-X" || t == "--method" || t == "-f" || t == "-F" || t == "--field" ||
+          t == "--raw-field" || t == "--input" || t == "-H" || t == "--header" ||
+          t == "-q" || t == "--jq" || t == "-t" || t == "--template" || t == "--hostname" ||
+          t == "-p" || t == "--preview" || t == "--cache") {
+        if ((t == "-f" || t == "-F" || t == "--field" || t == "--raw-field") &&
+            tokens[k + 1] ~ /^query=/ && tokens[k + 1] ~ /(mergePullRequest|enablePullRequestAutoMerge)/) return 1
+        k++; continue
+      }
+      if (substr(t, 1, 1) == "-") continue
+      if (endpoint == "") endpoint = t
+    }
+    if (endpoint ~ /pulls\/[^\/]+\/(merge|ccr\/auto_merge)([?\/]|$)/) hit = 1
+    for (k = from; k <= to; k++) {
+      if (tokens[k] == "-X" || tokens[k] == "--method") method = toupper(tokens[k + 1])
+      else if (tokens[k] ~ /^(-X|--method=)/) { method = toupper(tokens[k]); sub(/^(-X|--METHOD=)/, "", method) }
+      if (tokens[k] ~ /^(-f|-F|--field|--raw-field|--input)/) fields = 1
+    }
+    if (!hit) return 0
+    if (method == "GET" && !fields) return 0
+    if (method == "" && !fields) return 0
+    return 1
+  }
+
+  # from..to が gh の PR マージなら 1。--repo の値・PR の指定（番号 / URL / ブランチ）・
+  # 各フラグの有無を g_* に入れる。読めない書き方は g_unknown（確かめられない）にする
+  function segment(from, to,   i, k, t, positional, seen) {
     i = from
 
-    # 先頭の VAR=値 と、実行を包むだけの語を読み飛ばす
+    # 先頭の VAR=値 と、実行を包むだけの語・予約語を読み飛ばす。VAR=値 と env は gh の
+    # 向き先（GH_REPO / GH_HOST / GIT_DIR）を変えうるので、印を付けておく
     while (i <= to) {
       t = tokens[i]
-      if (t ~ /^[A-Za-z_][A-Za-z_0-9]*=/) { i++; continue }
-      if (t == "command" || t == "env" || t == "nohup" || t == "sudo" || t == "time") { i++; continue }
+      if (t ~ /^[A-Za-z_][A-Za-z_0-9]*=/) { g_env = 1; i++; continue }
+      if (t == "env") {
+        g_env = 1; i++
+        # env のオプション（-u NAME など）も読み飛ばす
+        while (i <= to && substr(tokens[i], 1, 1) == "-") { if (tokens[i] == "-u") i++; i++ }
+        continue
+      }
+      if (t == "command" || t == "nohup" || t == "sudo" || t == "time" || t == "exec" ||
+          t == "if" || t == "then" || t == "else" || t == "elif" || t == "do" ||
+          t == "while" || t == "until" || t == "!" || t == "{") { i++; continue }
       break
     }
 
-    if (i > to || tokens[i] != "gh") return 0
+    if (i > to || !is_gh(tokens[i])) {
+      # コマンドの位置ではない gh pr merge（xargs 越しなど）は、読み切れないので止める
+      if (loose_merge(from, to)) { g_unknown = 1; return 1 }
+      # 展開できなかった sh -c / eval の中身（heredoc を含むものなど）に gh と merge がある形
+      if (i <= to && (tokens[i] ~ /(^|\/)(sh|bash|zsh|dash|ksh)$/ || tokens[i] == "eval")) {
+        for (k = i + 1; k <= to; k++)
+          if (tokens[k] ~ /(^|[^A-Za-z0-9_-])gh[ \t\n]/ && tokens[k] ~ /merge/) { g_unknown = 1; return 1 }
+      }
+      # コマンド名が置換（$(echo gh) / `echo gh`）で、merge の語を含む形も読み切れない。
+      # $( … ) は括弧で区切られるので、置換の後ろは「pr merge …」で始まるセグメントになる
+      if (i <= to && (tokens[i] ~ /^[$`]/ || (tokens[i] == "pr" && tokens[i + 1] == "merge"))) {
+        for (k = i; k <= to; k++) if (tokens[k] == "merge") { g_unknown = 1; return 1 }
+      }
+      return 0
+    }
     i++
 
-    # フラグとその値を飛ばし、位置引数の最初の 2 つを見る
+    # gh のグローバルフラグ（-R / --repo だけを知っている）を飛ばし、位置引数の最初の 2 つを見る
     seen = 0
     while (i <= to) {
       t = tokens[i]
 
       if (substr(t, 1, 1) == "-") {
-        # 値を別トークンで取るグローバルフラグ（--repo=x の形は飛ばさなくてよい）
-        if (t == "-R" || t == "--repo") i++
+        if (t == "-R" || t == "--repo") { g_repo = tokens[i + 1]; i += 2; continue }
+        if (t ~ /^--repo=/) { g_repo = substr(t, 8); i++; continue }
+        # 知らないグローバルフラグ。マージでなければ関係ないので、ここでは印だけ付ける
+        g_unknown = 1
         i++
         continue
       }
@@ -647,11 +1130,59 @@ if printf '%s\n' "$cmd" | awk '
       i++
     }
 
-    return (positional[1] == "pr" && positional[2] == "merge")
+    if (positional[1] == "api") {
+      if (api_merge(from, to)) { g_api = 1; return 1 }
+      return 0
+    }
+
+    if (!(positional[1] == "pr" && positional[2] == "merge")) return 0
+
+    # merge の後ろ。**知っているフラグだけ**を読み、それ以外（--admin=true、束ねた -sd、
+    # 値をくっつけた -Rowner/repo など）は確かめられないものとして g_unknown にする
+    i++
+    while (i <= to) {
+      t = tokens[i]
+      gsub(EOC, "", t)
+      if (t == "") { i++; continue }
+      # リダイレクト（2>&1、> out.txt）は引数ではない。対象が別の語なら一緒に飛ばす
+      if (t ~ /^[0-9]*(>|<|&>)/) {
+        if (t ~ /^[0-9]*(>>?|<|&>)$/) i++
+        i++; continue
+      }
+      if (t == "-s" || t == "--squash") { i++; continue }
+      if (t == "-m" || t == "--merge" || t == "-r" || t == "--rebase") { g_nonsquash = 1; i++; continue }
+      # 自動マージの予約は、そのあとの push まで含めてマージしうる（確かめた先端と変わる）
+      if (t == "--auto") { g_auto = 1; i++; continue }
+      # --disable-auto は予約の取り消しで、マージではない
+      if (t == "--disable-auto" || t == "--help" || t == "-h") return 0
+      # 語の先頭の # から後ろはコメント
+      if (substr(t, 1, 1) == "#") break
+      if (t == "--admin") { g_admin = 1; i++; continue }
+      if (t == "-d" || t == "--delete-branch") { g_del = 1; i++; continue }
+      if (t == "--match-head-commit") { g_match = tokens[i + 1]; i += 2; continue }
+      if (t ~ /^--match-head-commit=/) { g_match = substr(t, 21); i++; continue }
+      if (t == "-R" || t == "--repo") { g_repo = tokens[i + 1]; i += 2; continue }
+      if (t ~ /^--repo=/) { g_repo = substr(t, 8); i++; continue }
+      # コミットの件名・本文を上書きするフラグ（squash コミットの文面が PR と変わる）
+      if (t == "-b" || t == "--body" || t == "-t" || t == "--subject" || t == "-F" ||
+          t == "--body-file") { g_message = 1; i += 2; continue }
+      if (t ~ /^--(body|subject|body-file)=/) { g_message = 1; i++; continue }
+      if (t == "-A" || t == "--author-email") { i += 2; continue }
+      if (t ~ /^--author-email=/) { i++; continue }
+      if (substr(t, 1, 1) == "-") { g_unknown = 1; i++; continue }
+      if (g_selector == "") g_selector = t
+      else g_unknown = 1
+      i++
+    }
+    return 1
   }
-' | grep -q 1; then
-  ask 'PR のマージはユーザーが判断します（CLAUDE.md「PR は出す、マージは人が決める」）。マージしてよいかユーザーに確認してください。'
-fi
+') || merge_info_failed=1
+
+# 検出の awk 自体が失敗したら、マージかどうかも分からない（素通しにしない）
+[ "$merge_info_failed" = 1 ] && printf '%s' "$cmd" | grep -q 'gh' &&
+  merge_ask 'コマンドを読み取れませんでした（検出の awk が失敗）。'
+[ -n "$merge_info" ] && check_pr_merge "$merge_info"
+
 
 printf '%s' "$cmd" | grep -q 'git' || exit 0
 
