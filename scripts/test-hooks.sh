@@ -41,7 +41,7 @@ else
 fi
 
 if ! command -v jq >/dev/null 2>&1; then
-  echo 'jq が無いためフックのテストをスキップします（フック自体も jq 無しでは何もしません）'
+  echo 'jq が無いためフックのテストをスキップします（フック自体も jq 無しでは、マージらしいコマンドに承認を求める以外は何もしません）'
   exit 0
 fi
 
@@ -74,6 +74,12 @@ git -C "$SESSION" branch claude/session-abc123
 init_repo "$OTHER" main
 init_repo "$SPACED" main
 
+# gh pr merge の関門は gh に PR の状態を聞く。偽の gh を使わない run でも本物の gh
+# （ネットワーク）を叩かないよう、必ず失敗する gh を PATH の先頭に置く
+mkdir -p "$SANDBOX/fail-gh-bin"
+printf '#!/bin/sh\nexit 1\n' > "$SANDBOX/fail-gh-bin/gh"
+chmod +x "$SANDBOX/fail-gh-bin/gh"
+
 pass=0
 fail=0
 LAST_OUT=''
@@ -88,7 +94,7 @@ run() {
   git -C "$SESSION" checkout -q "$branch"
 
   LAST_OUT=$(cd "$SESSION" && jq -n --arg c "$command" '{tool_input:{command:$c}}' |
-    sh "$HOOK" 2>&1)
+    GH_REPO= GH_HOST= PATH="$SANDBOX/fail-gh-bin:$PATH" sh "$HOOK" 2>&1)
   status=$?
 
   if [ "$status" = "$want" ]; then
@@ -624,8 +630,8 @@ run 2 'chore/ もケバブケースを外れると弾く' 'git checkout -b chore
 
 echo
 echo '=== #243: 文章だけの規約を機械的に止める ==='
-run 0 'PR のマージは ask' 'gh pr merge 12 --squash' feat/existing
-expect 'マージは人が決める' 'PR のマージであることを伝える'
+run 2 'PR のマージは止める' 'gh pr merge 12 --squash' feat/existing
+expect 'PR のマージを止めました' 'PR のマージであることを伝える'
 run 0 'gh pr create の本文に書いた gh pr merge は素通し' \
   "gh pr create --body 'マージは gh pr merge 12 --squash で行う'" feat/existing
 refute 'permissionDecision' '本文中のコマンド例では確認を求めない'
@@ -839,11 +845,11 @@ expect '履歴の書き換え' '送信元側の + でも force として扱う'
 
 # gh の検査は展開後のコマンドを見る。raw のまま正規表現で見ると
 # heredoc 本文に誤反応し、sh -c 越しは見逃す
-run 0 'sh -c 越しの gh pr merge も ask' "sh -c 'gh pr merge 12'" feat/existing
-expect 'マージは人が決める' '展開してから判定する'
-run 0 'gh -R owner/repo pr merge も ask' \
+run 2 'sh -c 越しの gh pr merge も止める' "sh -c 'gh pr merge 12'" feat/existing
+expect 'PR のマージを止めました' '展開してから判定する'
+run 2 'gh -R owner/repo pr merge も止める' \
   'gh -R geckou/project-starter pr merge 12' feat/existing
-expect 'マージは人が決める' 'グローバルフラグを挟んでも検出する'
+expect 'PR のマージを止めました' 'グローバルフラグを挟んでも検出する'
 run 0 'heredoc 本文の gh pr merge は素通し' \
   "cat <<'EOF' > memo.md
 gh pr merge 12 --squash
@@ -1939,6 +1945,1020 @@ run_roadmap 2 '既定のパスで判定する' '{}' "$NOCONFIG/stop-roadmap-remi
 
 rm -f "$SESSION/work.txt"
 
+# ---- pre-git-guard.sh: gh pr merge の関門 ----
+#
+# リリース以外の PR は、CI が緑で Copilot の最新レビューに指摘が無ければ通す。
+# 条件は gh に聞くので、偽の gh を PATH の先頭へ置いて応答を制御する。
+# リポジトリは remote の URL で決まるため、専用のリポジトリを作って URL を差し替える
+
+MERGE_BIN=$SANDBOX/fake-merge-bin
+MERGE_LOG=$SANDBOX/fake-merge.log
+MERGE_REPO=$SANDBOX/merge-repo
+mkdir -p "$MERGE_BIN"
+init_repo "$MERGE_REPO" production
+git -C "$MERGE_REPO" checkout -q -b feat/thing
+git -C "$MERGE_REPO" remote add origin https://github.com/geckou/derived-app.git
+
+cat > "$MERGE_BIN/gh" <<'FAKEGH'
+#!/bin/sh
+# gh pr view --json … と gh api …（reviews / user）の代役。
+# 呼ばれた引数を FAKE_MERGE_LOG に残し、--jq はフックの代わりにここで適用する
+printf '%s\n' "$*" >> "$FAKE_MERGE_LOG"
+if [ "$1" = pr ] && [ "$2" = view ]; then
+  [ -n "$FAKE_VIEW_GRAPHQL_403" ] && { echo 'HTTP 403: GitHub GraphQL is not available from Claude Code sessions' >&2; exit 1; }
+  [ -n "$FAKE_VIEW_FAIL" ] && exit 1
+  printf '%s\n' "$FAKE_VIEW"
+  exit 0
+fi
+[ "$1" = api ] || exit 1
+[ -n "$FAKE_API_FAIL" ] && exit 1
+shift
+[ "$1" = --hostname ] && shift 2
+path=$1
+# FAKE_API_FAIL_ON に一致する API だけ失敗させる（後ろの分岐の失敗を検証するため）
+[ -n "$FAKE_API_FAIL_ON" ] && case $path in ($FAKE_API_FAIL_ON) exit 1 ;; esac
+shift
+filter=.
+while [ $# -gt 0 ]; do
+  [ "$1" = --jq ] && filter=$2
+  shift
+done
+case $path in
+  (user) data="{\"login\":\"${FAKE_ME:-geckou-dev}\"}" ;;
+  (graphql) data=$FAKE_THREADS ;;
+  (*/reviews/*/comments*) data=$FAKE_REVIEW_COMMENTS ;;
+  (*/reviews/*) data=$FAKE_REVIEW ;;
+  (*/reviews*) data=$FAKE_REVIEWS ;;
+  (*) exit 1 ;;
+esac
+printf '%s\n' "$data" | jq -r "$filter"
+FAKEGH
+chmod +x "$MERGE_BIN/gh"
+
+HEAD_SHA=1111111111111111111111111111111111111111
+OLD_SHA=2222222222222222222222222222222222222222
+GREEN_CHECKS='[{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"Claude","name":"auto-review","status":"COMPLETED","conclusion":"SKIPPED","startedAt":"2026-12-23T01:00:00Z"}]'
+
+# view_json <base> <title> [ファイル] [チェックの JSON] [URL のリポジトリ]
+view_json() {
+  jq -n --arg base "$1" --arg title "$2" --arg file "${3:-apps/web/src/app/page.tsx}" \
+    --argjson checks "${4:-$GREEN_CHECKS}" \
+    --arg repo "${5:-geckou/derived-app}" --arg sha "$HEAD_SHA" '{
+      number: 42, url: ("https://github.com/" + $repo + "/pull/42"), state: "OPEN", isDraft: false,
+      baseRefName: $base, headRefName: "feat/thing", headRefOid: $sha, title: $title,
+      author: {login: "geckou-dev"}, reviewDecision: "",
+      commits: [{messageHeadline: $title, messageBody: ""}],
+      files: [{path: $file}], changedFiles: 1, statusCheckRollup: $checks
+    }'
+}
+
+# threads_json <totalCount> <nodes の JSON>
+threads_json() {
+  FAKE_THREADS=$(jq -n --argjson total "$1" --argjson nodes "$2" \
+    '{data: {repository: {pullRequest: {reviewThreads: {totalCount: $total, nodes: $nodes}}}}}')
+}
+# thread <resolved> <outdated> <最初のコメントの作成者> <種類（User / Bot）> <コメント数>
+thread() {
+  jq -n --argjson r "$1" --argjson o "$2" --arg login "$3" --arg type "$4" --argjson n "$5" \
+    '{isResolved: $r, isOutdated: $o, comments: {totalCount: $n, nodes: [{author: {__typename: $type, login: $login}}]}}'
+}
+COPILOT_THREAD=$(thread false false Copilot Bot 1)
+# thread_id <resolved> <outdated> <作成者> <種類> <コメント数> <最初のコメントの id>
+thread_id() {
+  thread "$1" "$2" "$3" "$4" "$5" | jq --arg id "$6" '.comments.nodes[0].id = $id'
+}
+
+GOOD_REVIEW='{"body":"<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\n**No open issues**"}'
+M="--match-head-commit $HEAD_SHA"
+
+# 既定: 派生の release/* 向けで、全条件を満たす PR
+merge_reset() {
+  FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か')
+  FAKE_REVIEWS="[{\"id\":7,\"user\":{\"login\":\"copilot-pull-request-reviewer[bot]\"},\"commit_id\":\"$HEAD_SHA\"}]"
+  FAKE_REVIEW=$GOOD_REVIEW
+  FAKE_REVIEW_COMMENTS='[]'
+  FAKE_VIEW_FAIL=''
+  FAKE_API_FAIL=''
+  FAKE_ME=''
+  FAKE_API_FAIL_ON=''
+  FAKE_VIEW_GRAPHQL_403=''
+  threads_json 0 '[]'
+  git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/derived-app.git
+  : > "$MERGE_LOG"
+}
+
+# run_merge <期待する終了コード> <説明> <コマンド>
+run_merge() {
+  LAST_OUT=$(cd "$MERGE_REPO" && unset GH_REPO GH_HOST CLAUDE_PROJECT_DIR &&
+    jq -n --arg c "$3" '{tool_input:{command:$c}}' |
+    PATH="$MERGE_BIN:$PATH" FAKE_MERGE_LOG=$MERGE_LOG FAKE_VIEW=$FAKE_VIEW \
+      FAKE_REVIEWS=$FAKE_REVIEWS FAKE_REVIEW=$FAKE_REVIEW \
+      FAKE_REVIEW_COMMENTS=$FAKE_REVIEW_COMMENTS FAKE_VIEW_FAIL=$FAKE_VIEW_FAIL \
+      FAKE_API_FAIL=$FAKE_API_FAIL FAKE_ME=$FAKE_ME FAKE_THREADS=$FAKE_THREADS \
+      FAKE_API_FAIL_ON=$FAKE_API_FAIL_ON FAKE_VIEW_GRAPHQL_403=$FAKE_VIEW_GRAPHQL_403 sh "$HOOK" 2>&1)
+  status=$?
+  if [ "$status" = "$1" ]; then
+    pass=$((pass + 1))
+    printf 'ok   [%s] %s\n' "$status" "$2"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL [want %s got %s] %s\n     out: %s\n' "$1" "$status" "$2" "$LAST_OUT"
+  fi
+}
+
+# expect_log <部分文字列> <説明>: 偽の gh に渡った引数
+expect_log() {
+  case $(cat "$MERGE_LOG") in
+    (*"$1"*) pass=$((pass + 1)); printf 'ok   [+] %s\n' "$2" ;;
+    (*) fail=$((fail + 1)); printf 'FAIL %s\n     log: %s\n' "$2" "$(cat "$MERGE_LOG")" ;;
+  esac
+}
+
+echo
+echo '=== gh pr merge: 条件を満たせば通す ==='
+merge_reset
+run_merge 0 'release/* 向けで CI が緑・Copilot の指摘なしなら通す' "gh pr merge 42 --squash $M"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'pr view 42 --json' 'PR の指定を gh pr view へ渡す'
+expect_log 'reviews/7 --jq .body' '最後の検査（総評）まで進んで通す'
+merge_reset
+run_merge 0 '--repo の値も gh pr view へ渡す' "gh pr merge --squash -R geckou/derived-app 42 $M"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'pr view 42 --repo geckou/derived-app --json' '--repo を渡す'
+merge_reset
+run_merge 0 '--repo= の形と --match-head-commit= の形も読む' "gh pr merge 42 --repo=geckou/derived-app --match-head-commit=$HEAD_SHA"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'pr view 42 --repo geckou/derived-app --json' '--repo= を渡す'
+merge_reset
+run_merge 0 'PR の指定なし（現在のブランチ）でも通す' "gh pr merge --squash $M"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'pr view --json' '指定なしで gh pr view を呼ぶ'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin git@github.com:geckou/project-starter.git
+FAKE_VIEW=$(view_json production 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter)
+run_merge 0 'テンプレート本体の production 向けの通常の PR は通す' "gh pr merge 42 --squash $M"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'reviews/7 --jq .body' '最後の検査まで進む'
+merge_reset
+FAKE_REVIEW='{"body":"## Pull request overview\n\nなにか\n\n### Reviewed changes\n\nCopilot reviewed 3 out of 3 changed files in this pull request and generated no new comments."}'
+run_merge 0 '総評の無い旧形式でも、指摘 0 件なら通す' "gh pr merge 42 $M"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'reviews/7 --jq .body' '最後の検査まで進む'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"StatusContext","context":"CI","state":"SUCCESS"},{"__typename":"CheckRun","status":"COMPLETED","conclusion":"NEUTRAL"}]')
+run_merge 0 'StatusContext の SUCCESS と CheckRun の NEUTRAL は緑として通す（必須のチェックは StatusContext でもよい）' "gh pr merge 42 $M"
+refute 'permissionDecision' '確認を求めない'
+merge_reset
+threads_json 2 "[$(thread true false Copilot Bot 2),$(thread true false someone User 2)]"
+run_merge 0 'resolve 済みのスレッドは通す' "gh pr merge 42 $M"
+refute 'permissionDecision' '確認を求めない'
+merge_reset
+run_merge 0 'パス付きの gh も同じ関門を通す' "/usr/bin/gh pr merge 42 $M"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'reviews/7 --jq .body' '最後の検査まで進む'
+merge_reset
+run_merge 0 '行継続を挟んでも読める' "gh pr merge 42 \\
+  --squash $M"
+refute 'permissionDecision' '確認を求めない'
+merge_reset
+run_merge 0 '2>&1 はコマンドの区切りとして数えない' "gh pr merge 42 $M 2>&1"
+refute 'permissionDecision' '確認を求めない'
+merge_reset
+run_merge 0 '行末のコメントは読み飛ばす' "gh pr merge 42 --squash $M # 確認済み"
+refute 'PR のマージを止めました' '止めない'
+merge_reset
+run_merge 0 '{ … ; } で囲んでも通す' "{ gh pr merge 42 --squash $M; }"
+refute 'PR のマージを止めました' '閉じの } をコマンドと数えない'
+merge_reset
+run_merge 0 '--disable-auto（予約の取り消し）はマージとして扱わない' 'gh pr merge 42 --disable-auto'
+refute 'PR のマージを止めました' '関門を掛けない'
+merge_reset
+run_merge 0 'sh -c 越しでも同じ関門を通す' "sh -c 'gh pr merge 42 --squash $M'"
+refute 'permissionDecision' '展開してから判定する'
+merge_reset
+run_merge 0 'sh -c 越しで PR の指定が無いとき、展開の印を指定と取り違えない' "sh -c 'gh pr merge --squash $M'"
+refute 'permissionDecision' '確認を求めない'
+expect_log 'pr view --json' '指定なしで gh pr view を呼ぶ'
+merge_reset
+run_merge 0 '--subject の値を PR の指定と取り違えない' "gh pr merge --subject 'fix: x' 42 $M"
+expect_log 'pr view 42 --json' '値を取るフラグを飛ばす'
+
+echo
+echo '=== gh pr merge: リリースは人が決める ==='
+merge_reset
+FAKE_VIEW=$(view_json production 'chore: release/1.0.0 を production に反映する')
+run_merge 0 '派生の production 向けは ask' "gh pr merge 42 --squash $M"
+expect '本番に出すリリース' 'リリースであることを伝える'
+merge_reset
+FAKE_VIEW=$(view_json main 'feat: 何か')
+run_merge 0 '派生で release/* 以外へのマージは ask' "gh pr merge 42 $M"
+expect 'release/* ではありません' 'マージ先を伝える'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'feat!: 何か' 'CLAUDE.md' '' geckou/project-starter)
+run_merge 0 'テンプレート本体の破壊的変更は ask' "gh pr merge 42 $M"
+expect '破壊的変更' '破壊的変更であることを伝える'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'Feat!: 何か' 'CLAUDE.md' '' geckou/project-starter)
+run_merge 0 '大文字で始まる type!: も ask（release-tag.yml と揃える）' "gh pr merge 42 $M"
+expect '破壊的変更' '大文字も見る'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter |
+  jq '.commits = [{messageHeadline: "fix: 何か", messageBody: "説明\n\nBREAKING CHANGE: 何かが変わる"}]')
+run_merge 0 'コミット本文の BREAKING CHANGE: も ask' "gh pr merge 42 $M"
+expect '破壊的変更の書式' 'フッターを見る'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'chore: eslint-config を 0.6.0 にする' 'packages/eslint-config/package.json' '' geckou/project-starter)
+run_merge 0 'テンプレート本体の公開パッケージの package.json は ask' "gh pr merge 42 $M"
+expect 'npm へ公開' '公開に繋がることを伝える'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter |
+  jq '.body = "説明\n\nBREAKING CHANGE: 何かが変わる"')
+run_merge 0 'テンプレート本体で PR 本文の BREAKING CHANGE: も ask' "gh pr merge 42 $M"
+expect '本文に BREAKING CHANGE' 'PR 本文を見る'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter)
+run_merge 2 'テンプレート本体で squash の件名を上書きするマージは止める（Claude が直せるので deny）' "gh pr merge 42 --subject 'feat!: x' $M"
+expect '文面を上書き' '上書きを伝える'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json main 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter)
+run_merge 0 'テンプレート本体で production 以外へのマージは ask' "gh pr merge 42 $M"
+expect 'production ではありません' 'マージ先を伝える'
+
+echo
+echo '=== gh pr merge: このリポジトリの、自分の PR だけ ==='
+merge_reset
+FAKE_VIEW=$(view_json main 'feat: 何か' '' '' someorg/lib)
+run_merge 0 '別のリポジトリの PR は ask' "gh pr merge 42 -R someorg/lib $M"
+expect 'このリポジトリ' '別のリポジトリであることを伝える'
+merge_reset
+FAKE_ME=someone-else
+run_merge 0 '他のアカウントが出した PR は ask' "gh pr merge 42 $M"
+expect '作成者' '作成者を伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' | jq '.reviewDecision = "CHANGES_REQUESTED"')
+run_merge 0 '人のレビューで変更を求められていれば ask' "gh pr merge 42 $M"
+expect 'Changes requested' '変更の要求を伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' |
+  jq '.reviewDecision = null | .latestReviews = [{state: "CHANGES_REQUESTED", author: {login: "someone"}}]')
+run_merge 0 'reviewDecision が空でも、各人の最新レビューの Changes requested で ask' "gh pr merge 42 $M"
+expect 'Changes requested' 'latestReviews も見る'
+
+echo
+echo '=== gh pr merge: CI ==='
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"FAILURE"}]')
+run_merge 2 '失敗したチェックがあれば止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' '失敗を伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","status":"IN_PROGRESS","conclusion":""}]')
+run_merge 2 '実行中のチェックがあれば止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' '実行中も緑と見なさない'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"StatusContext","state":"PENDING"}]')
+run_merge 2 'ステータス（StatusContext）の PENDING も止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' 'StatusContext も見る'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[]')
+run_merge 2 'チェックが 1 つも無ければ止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect 'まだ 1 つも結果を出していません' '未実行を伝える'
+
+echo
+echo '=== gh pr merge: Copilot のレビュー ==='
+merge_reset
+FAKE_REVIEWS='[{"id":3,"user":{"login":"someone"},"commit_id":"'"$HEAD_SHA"'"}]'
+run_merge 2 'Copilot のレビューが無ければ止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect 'Copilot のレビューがありません' '無いことを伝える'
+merge_reset
+FAKE_REVIEWS='[{"id":7,"user":{"login":"copilot-pull-request-reviewer[bot]"},"commit_id":"'"$HEAD_SHA"'"},{"id":8,"user":{"login":"copilot-pull-request-reviewer[bot]"},"commit_id":"'"$OLD_SHA"'"}]'
+run_merge 2 '最新の Copilot レビューが古いコミット宛てなら止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '古いコミットに対するもの' '再依頼を促す'
+merge_reset
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"},{"id":4988318094,"node_id":"PRRC_2"}]'
+run_merge 2 '指摘が残っていれば止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '2 件中' '件数を伝える'
+merge_reset
+threads_json 1 "[$COPILOT_THREAD]"
+run_merge 2 '前の回の Copilot の指摘が resolve されずに残っていれば止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect 'resolve していない' '未解決のスレッドを伝える'
+merge_reset
+threads_json 1 "[$(thread false false Copilot Bot 2)]"
+run_merge 0 '返信して残した Copilot の指摘は ask' "gh pr merge 42 $M"
+expect '同意できなかった' '退けるかは人に回す'
+merge_reset
+threads_json 1 "[$(thread_id false false Copilot Bot 2 PRRC_1)]"
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"}]'
+run_merge 0 '最新レビューの指摘に返信して残しただけなら、deny ではなく ask' "gh pr merge 42 $M"
+expect '同意できなかった' '退けるかを人に回す'
+merge_reset
+threads_json 1 "[$(thread false true Copilot Bot 2)]"
+run_merge 0 '返信して残した指摘は outdated になっても ask' "gh pr merge 42 $M"
+expect '同意できなかった' 'outdated で消さない'
+merge_reset
+threads_json 1 "[$(thread false false someone User 1)]"
+run_merge 0 '人が始めた未解決のスレッドは ask' "gh pr merge 42 $M"
+expect '人が始めた（または作成者の分からない）未解決' '人の問いかけを伝える'
+merge_reset
+threads_json 1 '[{"isResolved":false,"isOutdated":false,"comments":{"totalCount":1,"nodes":[{"author":null}]}}]'
+run_merge 0 '作成者の分からない（削除済みアカウントの）スレッドも人の判断に回す（ask）' "gh pr merge 42 $M"
+expect '作成者の分からない' '自動レビューとして resolve へ誘導しない'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"PR Title Lint","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+run_merge 2 '別のチェックだけが緑で CI 本体が無いなら止める（deny）' "gh pr merge 42 $M"
+expect '必須のチェック「CI」' '必須のチェックの名前を伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"CI","name":"ci / ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+run_merge 0 '参照形の派生（workflowName CI・name ci / ci）は既定のままで通す' "gh pr merge 42 $M"
+refute '必須のチェック' '参照形の CI を見つける'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"IN_PROGRESS","conclusion":"","startedAt":"2026-12-23T02:00:00Z"}]')
+run_merge 2 'CI の古い成功のあとに新しい実行が走っているなら止める（deny）' "gh pr merge 42 $M"
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"Caller","name":"ci / ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+export HOOK_MERGE_REQUIRED_CHECKS=ci
+run_merge 0 '呼び出し側の「名前 / ジョブ」の形でも必須のチェックとして数える' "gh pr merge 42 $M"
+refute '必須のチェック' '名前 / ジョブの形を見つける'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"PR Title Lint","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+export HOOK_MERGE_REQUIRED_CHECKS=
+run_merge 0 '必須のチェックを空にすれば、別のチェックだけでも通す' "gh pr merge 42 $M"
+refute '必須のチェック' '空なら必須のチェックを見ない'
+unset HOOK_MERGE_REQUIRED_CHECKS
+merge_reset
+threads_json 1 "[$(thread false false geckou-dev User 1)]"
+run_merge 0 'PR の作成者と同じアカウントのスレッドも ask（本人のコメント）' "gh pr merge 42 $M"
+expect '人が始めた（または作成者の分からない）未解決' '本人のコメントでも止める'
+merge_reset
+threads_json 1 "[$(thread false true Copilot Bot 1)]"
+run_merge 2 '返信のない Copilot の指摘は outdated でも止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect 'resolve していない' 'outdated で消さない'
+merge_reset
+threads_json 1 "[$(thread false false claude Bot 1)]"
+run_merge 2 'Copilot 以外の bot の指摘も止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect 'resolve していない' '他の自動レビューも見る'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '' Geckou/Derived-App)
+run_merge 0 'owner/repo の大文字小文字の違いは同じリポジトリとして通す' "gh pr merge 42 $M"
+refute 'PR のマージを止めました' '大文字小文字を区別しない'
+merge_reset
+run_merge 2 '短い SHA は止める（Claude が直せるので deny）' 'gh pr merge 42 --match-head-commit 1111111'
+expect '40 桁' '完全な SHA を求める'
+merge_reset
+run_merge 0 'コメント行の中の gh pr merge は数えない' "# CI が緑になったら gh pr merge する
+gh pr checks 42"
+refute 'PR のマージを止めました' 'コメントを読み飛ばす'
+merge_reset
+run_merge 0 '前の行のコメントがあっても単独のマージとして通す' "# PR #42 をマージ
+gh pr merge 42 --squash $M"
+refute 'PR のマージを止めました' 'コメント行をコマンドと数えない'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://github.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter)
+run_merge 2 'テンプレート本体で squash 以外のマージは止める（Claude が直せるので deny）' "gh pr merge 42 --merge $M"
+expect '--squash' 'squash を求める'
+merge_reset
+threads_json 150 '[]'
+run_merge 0 'スレッドが 100 件を超えて全部見られなければ ask' "gh pr merge 42 $M"
+expect '100 件を超えて' '確かめられないものとして止める'
+merge_reset
+FAKE_REVIEW='{"body":"### 🟡 Changes recommended\n\nなにか"}'
+run_merge 2 '総評が Changes recommended なら止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect 'Changes recommended' '総評を伝える'
+merge_reset
+FAKE_REVIEW='{"body":"### 🔵 Needs a closer look\n\n**No open issues**"}'
+run_merge 0 '総評が Needs a closer look なら ask' "gh pr merge 42 $M"
+expect 'Needs a closer look' '人の判断が要ることを伝える'
+merge_reset
+FAKE_REVIEW='{"body":"<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\nこの PR は Changes recommended と Needs a closer look の判定を直す。\n\n**No open issues**"}'
+run_merge 0 '要約に判定の語があっても、見出しで判定する' "gh pr merge 42 $M"
+refute 'PR のマージを止めました' '要約の語で止めない'
+merge_reset
+FAKE_REVIEW='{"body":"## Pull request overview\n\ngenerated no comments の判定を直す PR"}'
+run_merge 0 '旧形式でも、要約の中の語では通さない' "gh pr merge 42 $M"
+expect '総評を読み取れませんでした' '決まった行だけで判定する'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' | jq '.statusCheckRollup = null')
+run_merge 2 'チェックが null（1 つも無い）なら止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect 'まだ 1 つも結果を出していません' 'null も未実行として扱う'
+merge_reset
+run_merge 2 '語の途中の行継続でも読む（Claude が直せるので deny）' "gh pr mer\\
+ge 42 --squash"
+expect '--match-head-commit' '語をつなげて読む'
+merge_reset
+FAKE_REVIEW='{"body":"Copilot wasn'"'"'t able to review any files in this pull request."}'
+run_merge 0 '読み取れない総評は ask（許可リスト方式）' "gh pr merge 42 $M"
+expect '総評を読み取れませんでした' '分からない総評で通さない'
+
+echo
+echo '=== gh pr merge: 確かめた PR とマージする PR がずれる形は止める ==='
+merge_reset
+run_merge 2 '--match-head-commit が無ければ止める（Claude が直せるので deny）' 'gh pr merge 42 --squash'
+expect '--match-head-commit' '付け方を伝える'
+merge_reset
+run_merge 2 '--match-head-commit が最新コミットと違えば止める（Claude が直せるので deny）' "gh pr merge 42 --match-head-commit $OLD_SHA"
+expect '最新コミット' '違うことを伝える'
+merge_reset
+run_merge 2 '同じコマンドで push してからのマージは止める（Claude が直せるので deny）' "git push origin feat/thing && gh pr merge 42 $M"
+expect '単独で実行' '他のコマンドと繋げさせない'
+merge_reset
+run_merge 2 'cd を挟んだマージは止める（Claude が直せるので deny）' "cd $OTHER && gh pr merge 42 $M"
+expect '単独で実行' '移動も他のコマンドとして扱う'
+merge_reset
+run_merge 2 'GH_REPO= の前置きは止める（Claude が直せるので deny）' "GH_REPO=evil/other gh pr merge 42 $M"
+expect 'VAR=値' '前置きを伝える'
+merge_reset
+run_merge 2 'env 越しの GH_HOST も止める（Claude が直せるので deny）' "env GH_HOST=ghe.example.com gh pr merge 42 $M"
+expect 'VAR=値' 'env を伝える'
+merge_reset
+run_merge 2 'export GH_REPO のあとのマージも止める（Claude が直せるので deny）' "export GH_REPO=evil/other; gh pr merge 42 $M"
+expect 'PR のマージを止めました' '向き先を変えたあとのマージを止める'
+merge_reset
+run_merge 2 'コマンドの中で GH_REPO に触れていれば止める（Claude が直せるので deny）' "gh pr merge 42 $M --subject 'GH_REPO'"
+expect 'GH_REPO / GH_HOST / GIT_DIR' '向き先の変更を伝える'
+merge_reset
+run_merge 2 '複数の PR を一度にマージするのは止める（Claude が直せるので deny）' "gh pr merge 42 $M && gh pr merge 43 $M"
+expect '複数の PR' '1 件ずつにさせる'
+merge_reset
+run_merge 2 'gh api でマージの API を叩く形は止める（Claude が直せるので deny）' 'gh api -X PUT repos/geckou/derived-app/pulls/42/merge'
+expect 'gh api' 'API 直叩きを伝える'
+merge_reset
+run_merge 2 'auto_merge の API も止める（Claude が直せるので deny）' 'gh api -X PUT repos/geckou/derived-app/pulls/42/ccr/auto_merge -f merge_method=squash'
+expect 'gh api' '自動マージの予約も伝える'
+merge_reset
+run_merge 2 '--auto（自動マージの予約）は止める（Claude が直せるので deny）' "gh pr merge 42 --squash --auto $M"
+expect '自動マージの予約' '予約を通さない理由を伝える'
+merge_reset
+run_merge 0 '返信の本文に auto_merge や pulls/1/merge と書いても止めない' "gh api -X POST repos/geckou/derived-app/pulls/42/comments/123/replies -f body='auto_merge と pulls/1/merge の判定は意図どおり'"
+refute 'PR のマージを止めました' '本文はエンドポイントではない'
+merge_reset
+FAKE_REVIEWS=$(jq -n --arg sha "$HEAD_SHA" '[range(100) | {id: ., user: {login: "geckou-dev"}, commit_id: $sha}]')
+run_merge 0 'レビューが 100 件以上あれば ask' "gh pr merge 42 $M"
+expect 'レビューが 100 件以上' '確かめられないとする'
+merge_reset
+FAKE_VIEW=$(view_json production 'chore: release' '' '[{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"IN_PROGRESS","conclusion":""}]')
+FAKE_ME=someone-else
+run_merge 2 'リリース・他人の PR でも、CI が実行中なら先にそれで止める（deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' '直せる理由を先に返す'
+merge_reset
+threads_json 1 "[$(thread false false someone User 1)]"
+FAKE_REVIEW='{"body":"### 🟡 Changes recommended\n\nなにか"}'
+run_merge 2 '人のスレッドがあっても、総評が Changes recommended なら先にそれで止める（deny）' "gh pr merge 42 $M"
+expect 'Changes recommended' '総評を先に返す'
+merge_reset
+FAKE_VIEW=$(view_json production 'chore: release')
+threads_json 1 "[$(thread false false Copilot Bot 2)]"
+run_merge 0 'リリースで、返信して残した指摘もあるときは、両方の理由を出す' "gh pr merge 42 $M"
+expect '同意できなかった' '後ろの理由を出す'
+expect '本番に出すリリース' '持ち越した理由も出す'
+merge_reset
+FAKE_VIEW=$(view_json production 'chore: release')
+FAKE_ME=someone-else
+run_merge 0 'リリースで他人の PR なら、両方の理由を出す' "gh pr merge 42 $M"
+expect '本番に出すリリース' 'リリースを伝える'
+expect '作成者' '作成者も伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"COMPLETED","conclusion":"FAILURE"}]' | jq '.isDraft = true')
+run_merge 2 'Draft でも CI が赤ければ先にそれで止める（deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' '直せる理由を先に返す'
+merge_reset
+threads_json 2 "[$(thread false false Copilot Bot 2),$(thread false false geckou-dev User 1)]"
+run_merge 0 '返信して残した指摘と人のスレッドが両方あれば、両方の理由を出す' "gh pr merge 42 $M"
+expect '同意できなかった' '返信して残した指摘を伝える'
+expect '人が始めた（または作成者の分からない）未解決' '人のスレッドも伝える'
+merge_reset
+threads_json 1 "[$(thread_id false false Copilot Bot 2 PRRC_1)]"
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"},{"id":4988318094,"node_id":"PRRC_2"}]'
+run_merge 2 '返信して残した指摘のほかに、push せずに resolve した指摘があれば止める（deny）' "gh pr merge 42 $M"
+expect '返信して残したもの以外' '直していない指摘を先に返す'
+merge_reset
+threads_json 1 "[$(thread_id false false Copilot Bot 2 PRRC_99)]"
+FAKE_REVIEW_COMMENTS='[{"id":4988318093,"node_id":"PRRC_1"}]'
+run_merge 2 '過去のレビューの返信して残した指摘では、最新の指摘を相殺しない（deny）' "gh pr merge 42 $M"
+expect '1 件中 1 件' 'id で照合する'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"Claude","name":"auto-review","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"Claude","name":"auto-review","status":"COMPLETED","conclusion":"SKIPPED","startedAt":"2026-12-23T02:00:00Z"}]')
+run_merge 2 '前の失敗が後からの SKIPPED に隠れない（deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' 'SKIPPED より失敗を見る'
+merge_reset
+run_merge 2 '値一体型の --raw-field= でも GraphQL のマージを止める（deny）' "gh api graphql --raw-field='query=mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'"
+expect 'gh api' '値一体型も見る'
+merge_reset
+run_merge 2 '値一体型の -fquery= でも GraphQL のマージを止める（deny）' "gh api graphql -fquery='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'"
+expect 'gh api' '-fquery= も見る'
+merge_reset
+FAKE_REVIEWS="[{\"id\":3,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"CHANGES_REQUESTED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":4,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"COMMENTED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":7,\"user\":{\"login\":\"copilot-pull-request-reviewer[bot]\",\"type\":\"Bot\"},\"state\":\"COMMENTED\",\"commit_id\":\"$HEAD_SHA\"}]"
+run_merge 0 'Changes requested の後にコメントだけのレビューがあっても ask' "gh pr merge 42 $M"
+expect 'Changes requested' '取り消されていない変更要求を見る'
+merge_reset
+FAKE_REVIEWS="[{\"id\":3,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"CHANGES_REQUESTED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":4,\"user\":{\"login\":\"someone\",\"type\":\"User\"},\"state\":\"APPROVED\",\"commit_id\":\"$HEAD_SHA\"},{\"id\":7,\"user\":{\"login\":\"copilot-pull-request-reviewer[bot]\",\"type\":\"Bot\"},\"state\":\"COMMENTED\",\"commit_id\":\"$HEAD_SHA\"}]"
+run_merge 0 'Changes requested の後に承認されていれば通す' "gh pr merge 42 $M"
+refute 'PR のマージを止めました' '最新の判断で見る'
+merge_reset
+git -C "$MERGE_REPO" remote set-url origin https://ghe.example.com/geckou/project-starter
+FAKE_VIEW=$(view_json production 'fix: 何か' 'CLAUDE.md' '' geckou/project-starter | jq '.url = "https://ghe.example.com/geckou/project-starter/pull/42"')
+run_merge 0 'GitHub Enterprise 上の同名リポジトリは派生として扱う（production 向けは ask）' "gh pr merge 42 $M"
+expect '本番に出すリリース' 'テンプレート本体と取り違えない'
+merge_reset
+FAKE_VIEW=$(view_json production 'chore: release')
+FAKE_REVIEW_COMMENTS='[{"id":1,"node_id":"PRRC_1"}]'
+run_merge 2 'リリースで Copilot の指摘があるときは、deny に人の判断の理由と push しない案内を添える' "gh pr merge 42 $M"
+expect '本番に出すリリース' '持ち越した理由を添える'
+expect '直しを push せずに' 'push しない案内を添える'
+merge_reset
+run_merge 0 'gh pr merge --help は止めない' 'gh pr merge --help'
+refute 'PR のマージを止めました' 'ヘルプはマージではない'
+merge_reset
+run_merge 0 'マージ済みかを見る GET は止めない' 'gh api repos/geckou/derived-app/pulls/42/merge'
+refute 'PR のマージを止めました' '読み取りは通す'
+merge_reset
+run_merge 2 '-f でフィールドを渡すマージの API は止める（Claude が直せるので deny）' 'gh api repos/geckou/derived-app/pulls/42/merge -f merge_method=squash'
+expect 'gh api' 'POST になる形を止める'
+merge_reset
+run_merge 2 '--match-head-commit の値が置換なら止める（Claude が直せるので deny）' 'gh pr merge 42 --match-head-commit "$(gh pr view 42 --json headRefOid -q .headRefOid)"'
+expect '値をそのまま' '置換であることを伝える'
+merge_reset
+run_merge 2 'gh api graphql の mergePullRequest も止める（Claude が直せるので deny）' "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'"
+expect 'gh api' 'GraphQL のマージも伝える'
+merge_reset
+run_merge 2 'gh api graphql の --input は中身が読めないので止める（deny）' 'gh api graphql --input mutation.json'
+expect '読めない書き方' 'ファイルから渡す GraphQL を通さない'
+merge_reset
+run_merge 2 'gh api graphql の -F query=@file も止める（deny）' 'gh api graphql -F query=@mutation.graphql'
+expect '読めない書き方' '@file の query を通さない'
+merge_reset
+run_merge 2 '値一体型の --field=query=@file も止める（deny）' 'gh api graphql --field=query=@mutation.graphql'
+merge_reset
+run_merge 0 'マージ以外の GraphQL（-f query=…）は通す' "gh api graphql -f query='query { viewer { login } }'"
+merge_reset
+run_merge 2 'sudo 越しのマージは止める（deny）' "sudo gh pr merge 42 $M"
+expect 'sudo' 'sudo を外すよう伝える'
+merge_reset
+run_merge 2 'sudo -u 越しのマージも止める（deny）' "sudo -u someone gh pr merge 42 $M"
+merge_reset
+run_merge 2 '二重引用の値の中の置換にあるマージも止める（deny）' "gh pr merge 42 $M --author-email \"\$(gh pr merge 43 --admin)\""
+expect '複数の PR' '値の中の置換のマージも数える'
+merge_reset
+run_merge 2 '値の中のバッククォートも止める（deny）' "gh pr merge 42 $M --author-email \"\`gh pr merge 43 --admin\`\""
+merge_reset
+run_merge 2 '--disable-auto があっても値の置換は止める（deny）' 'gh pr merge 42 --disable-auto --author-email "$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 2 '-h があっても置換は止める（deny）' 'gh pr merge -h "$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 0 '--disable-auto だけなら通す' 'gh pr merge 42 --disable-auto'
+merge_reset
+run_merge 2 '--match-head-commit を 2 回書く形は止める（deny）' "gh pr merge 42 --squash --match-head-commit \"\$(gh pr merge 43 --admin)\" --match-head-commit $HEAD_SHA"
+merge_reset
+run_merge 2 '--match-head-commit を = で 2 回書く形も止める（deny）' "gh pr merge 42 --squash --match-head-commit=$HEAD_SHA --match-head-commit=$HEAD_SHA"
+merge_reset
+run_merge 2 'GraphQL の query が変数なら止める（deny）' 'gh api graphql -f query="$Q"'
+merge_reset
+run_merge 2 'GraphQL の query が置換なら止める（deny）' 'gh api graphql -F query="$(cat m.graphql)"'
+merge_reset
+run_merge 2 '/graphql への --input も止める（deny）' 'gh api /graphql --input m.json'
+merge_reset
+run_merge 2 'graphql/ への --input も止める（deny）' 'gh api graphql/ --input m.json'
+merge_reset
+run_merge 0 '変数を使うマージ以外の GraphQL は通す' "gh api graphql -F owner=geckou -f query='query(\$owner: String!) { repositoryOwner(login: \$owner) { login } }'"
+merge_reset
+run_merge 2 '代入の値の置換の中のマージも止める（deny）' 'out="$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 2 'echo の引数の置換の中のマージも止める（deny）' 'echo "$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 2 '二重引用の中のバッククォートのマージも止める（deny）' 'echo "`gh pr merge 43 --admin`"'
+merge_reset
+run_merge 2 'gh のグローバルフラグの値の置換も止める（deny）' "gh -R \"\$(gh pr merge 43 --admin)\" pr merge 42 $M"
+merge_reset
+run_merge 0 'gh を含まない置換は止めない' 'echo "$(git merge-base HEAD origin/production)"'
+merge_reset
+run_merge 0 '置換の中の gh pr view で mergeable を読むのは通す' 'sha="$(gh pr view 42 --json headRefOid,mergeable -q .headRefOid)"'
+merge_reset
+run_merge 0 '置換の中で merged を読むのは通す' '[ "$(gh api repos/geckou/x/pulls/42 --jq .merged)" = true ]'
+merge_reset
+run_merge 0 'gh pr list --state merged の置換は通す' 'echo "$(gh pr list --state merged)"'
+merge_reset
+run_merge 2 '二重引用の置換の中の GraphQL の --input も止める（deny）' 'out="$(gh api graphql --input m.json)"'
+merge_reset
+run_merge 2 '二重引用の置換の中で語を引用で割ったマージも止める（deny）' "echo \"\$(g''h pr merge 43 --admin)\""
+merge_reset
+run_merge 2 '完全な URL の GraphQL への --input も止める（deny）' 'gh api https://api.github.com/graphql --input m.json'
+merge_reset
+run_merge 2 'GHE の URL の GraphQL も止める（deny）' 'gh api https://ghe.example.com/api/graphql -F query=@m.graphql'
+merge_reset
+run_merge 2 'query の中のシェル変数も止める（deny）' 'gh api graphql -f query="mutation { $OP }"'
+expect '-F 名前=値' '変数の渡し方を伝える'
+merge_reset
+run_merge 0 '単引用の query の GraphQL の変数は通す' "gh api graphql -F id=x -f query='mutation(\$id: ID!) { resolveReviewThread(input: {threadId: \$id}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '書き込みのエンドポイントが変数なら止める（deny）' 'gh api -X PUT "$EP"'
+merge_reset
+run_merge 2 '書き込みのエンドポイントの最後が置換なら止める（deny）' 'gh api -X PUT "repos/geckou/x/pulls/42/$(echo merge)"'
+merge_reset
+run_merge 0 '変数を含むが最後が言葉のエンドポイントへの返信は通す' 'gh api "repos/geckou/x/pulls/$N/comments/1/replies" -f body=ok'
+merge_reset
+run_merge 0 '変数のエンドポイントの GET は通す' 'gh api "$EP"'
+merge_reset
+run_merge 2 '二重引用の置換で書いた gh のマージも止める（deny）' "\"\$(which gh)\" pr merge 42 $M"
+merge_reset
+run_merge 2 '二重引用のバッククォートで書いた gh のマージも止める（deny）' "\"\`which gh\`\" pr merge 42 $M"
+merge_reset
+run_merge 2 '変数の後ろに /merge を書いた書き込みも止める（deny）' 'gh api -X PUT "$P/merge" -f merge_method=squash'
+merge_reset
+run_merge 2 '引用を閉じてから /merge を書いた形も止める（deny）' 'gh api -X PUT "$P"/merge'
+merge_reset
+run_merge 0 '変数を含む読み取り（-X GET と -F）は通す' 'gh api -X GET "repos/geckou/x/pulls/$N" -F per_page=100'
+merge_reset
+run_merge 2 'query の { の後ろの置換も止める（deny）' 'gh api graphql -f query="mutation { merge$(echo PullRequest)(input:{pullRequestId:\"X\"}) { clientMutationId } }"'
+merge_reset
+run_merge 2 '引用の外の変数を挟んだ query も止める（deny）' "gh api graphql -f query='mutation { merge'\$M'(input:{pullRequestId:\"X\"}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '変数で書いた gh からのマージの API も止める（deny）' '$GH api -X PUT repos/geckou/x/pulls/1/merge'
+merge_reset
+run_merge 2 '変数で書いた gh からの GraphQL のマージも止める（deny）' "\$GH api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"X\"}) { clientMutationId } }'"
+merge_reset
+run_merge 2 'クエリ文字列付きの graphql への --input も止める（deny）' "gh api 'graphql?x=1' --input m.json"
+merge_reset
+run_merge 0 'コミットの本文の heredoc の置換は通す' "git commit -m \"\$(cat <<'MSGEOF'
+fix: gh pr merge の検査を直す
+MSGEOF
+)\""
+merge_reset
+run_merge 2 '置換の後ろに単引用の mergePullRequest がある GraphQL も止める（deny）' "gh api graphql -F prId=\"\$(gh pr view 42 --json id -q .id)\" -f query='mutation(\$prId: ID!) { mergePullRequest(input: {pullRequestId: \$prId}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '引用しない置換の後ろの mergePullRequest も止める（deny）' "gh api graphql -F prId=\$(gh pr view 42 --json id -q .id) -f query='mutation(\$prId: ID!) { mergePullRequest(input: {pullRequestId: \$prId}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '置換の後ろに -X PUT と /merge がある形も止める（deny）' 'gh api -f sha="$(git rev-parse HEAD)" -X PUT repos/geckou/x/pulls/42/merge'
+merge_reset
+run_merge 2 'バッククォートの後ろに -X PUT がある形も止める（deny）' 'gh api -f sha=`git rev-parse HEAD` -X PUT repos/geckou/x/pulls/42/merge'
+merge_reset
+run_merge 2 'エンドポイントの置換の後ろに -X PUT がある形も止める（deny）' 'gh api "repos/geckou/x/pulls/$(gh pr view --json number -q .number)/merge" -X PUT -f merge_method=squash'
+merge_reset
+run_merge 2 '置換の値の後ろの --input も止める（deny）' 'gh api graphql -f x="$(date)" --input m.json'
+merge_reset
+run_merge 2 '前が変数の graphql への --input も止める（deny）' 'gh api "$API/graphql" --input m.json'
+merge_reset
+run_merge 0 '置換を本文に使う返信は通す' 'gh api repos/geckou/x/pulls/42/comments/1/replies -f body="$(cat note.md)"'
+merge_reset
+run_merge 0 'PR の本文の heredoc にマージのコマンドを書いても通す' "gh pr create --title 'feat: x' --body \"\$(cat <<'MSGEOF'
+gh pr merge 42 --admin
+MSGEOF
+)\""
+merge_reset
+run_merge 0 'コミットの本文のバッククォートの gh pr merge は通す' "git commit -m \"\$(cat <<'MSGEOF'
+fix(hooks): don't let \`gh pr merge\` through
+MSGEOF
+)\""
+merge_reset
+run_merge 0 'コミットの本文の閉じだけの括弧とバッククォートも通す' "git commit -m \"\$(cat <<'MSGEOF'
+docs: merge rules
+
+1) CI green
+2) run \`gh pr merge <n> --squash\`
+MSGEOF
+)\""
+merge_reset
+run_merge 2 'コマンド名の途中の置換のマージも止める（deny）' "g\$(echo h) pr merge 12 $M"
+merge_reset
+run_merge 2 '置換で書いた書き込みのエンドポイントも止める（deny）' 'gh api -X PUT "$(echo repos/o/r/pulls/12/merge)"'
+merge_reset
+run_merge 2 '既定値の展開で書いた書き込みのエンドポイントも止める（deny）' 'gh api -X PUT "${EP:-repos/o/r/pulls/12/merge}"'
+merge_reset
+run_merge 0 '置換を重ねすぎた入力は読み切れないので承認を求める（ask）' "echo $(printf '$(%.0s' $(seq 600)) gh pr merge 1"
+expect '読み取れませんでした' '読めなかったことを伝える'
+merge_reset
+run_merge 2 '引用しない heredoc の本文で閉じを見失っても、繋げたマージは止める（deny）' "gh pr comment 12 --body \"\$(cat <<EOF
+CI passed on \$(git rev-parse --short HEAD). Let's merge.
+EOF
+)\" && gh pr merge 12 $M"
+merge_reset
+run_merge 2 '置換の中のコメントの it'"'"'s で閉じを見失わない（deny）' "echo \"\$(foo # it's
+)\"; gh pr merge 12 $M"
+merge_reset
+run_merge 0 '途中が \${…} の返信は通す' 'gh api repos/{owner}/{repo}/pulls/${PR}/comments/${CID}/replies -f body="Fixed"'
+merge_reset
+run_merge 0 '途中が置換の再レビュー依頼は通す' 'gh api repos/o/r/pulls/$(gh pr view --json number -q .number)/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"'
+merge_reset
+run_merge 2 '# のフラグメント付きのマージの API も止める（deny）' 'gh api -X PUT repos/geckou/x/pulls/12/merge#x'
+merge_reset
+run_merge 2 'マージキューへの enqueuePullRequest も止める（deny）' "gh api graphql -f query='mutation { enqueuePullRequest(input:{pullRequestId:\"X\"}) { clientMutationId } }'"
+merge_reset
+run_merge 2 'サブコマンドの位置の置換のマージも止める（deny）' "gh pr \$(echo merge) 12 $M"
+merge_reset
+run_merge 2 'サブコマンドの位置の変数も止める（deny）' "gh \"\$P\" merge 12 $M"
+merge_reset
+run_merge 2 'api の位置の置換も止める（deny）' 'gh "$(echo api)" -X PUT repos/o/r/pulls/12/merge'
+merge_reset
+run_merge 2 'マージの API の後ろの変数（-X PUT になりうる）も止める（deny）' 'gh api repos/o/r/pulls/12/merge $X'
+merge_reset
+run_merge 2 '置換のエンドポイントの後ろのマージの API も止める（deny）' 'gh api $(echo -X PUT) repos/o/r/pulls/12/merge'
+merge_reset
+run_merge 0 'マージ済みかを見る GET は通す' 'gh api repos/o/r/pulls/12/merge'
+merge_reset
+run_merge 2 '引用しない heredoc の # で始まる行の置換も読む（deny）' "gh pr create --title t --body \"\$(cat <<EOF
+## Summary \$(gh pr merge 12 $M)
+EOF
+)\""
+merge_reset
+run_merge 2 ';# のコメントの ) で早く閉じない（deny）' "x=\"\$(echo a;# )
+gh pr merge 12
+)\""
+merge_reset
+run_merge 2 '引用しない heredoc の本文の # it'"'"'s で後ろのマージを見失わない（deny）' "cat <<EOF > /tmp/x
+built \$(date) # it's fine
+EOF
+gh pr merge 1 --squash"
+merge_reset
+run_merge 0 'リダイレクト付きのマージ済みかの GET は通す' 'gh api "repos/o/r/pulls/$N/merge" 2>"$TMP/err" && echo merged'
+merge_reset
+run_merge 2 '引用しない heredoc の置換の中の \) で閉じを取り違えない（deny）' "cat <<EOF
+\$(printf '%s\n' \); gh pr merge 42 --admin)
+EOF"
+merge_reset
+run_merge 2 '値が変数の --author-email も止める（語分割で --admin になりうる・deny）' "gh pr merge 42 $M --author-email \$EMAIL"
+expect '読めない書き方' '変数の値を通さない'
+merge_reset
+run_merge 2 '= の形の値の変数も止める（deny）' "gh pr merge 42 $M --author-email=\$EMAIL"
+merge_reset
+run_merge 2 'PR の指定が変数でも止める（deny）' "gh pr merge \"\$N\" $M"
+merge_reset
+run_merge 2 '--disable-auto があっても変数は止める（deny）' 'gh pr merge 42 --disable-auto $X'
+merge_reset
+run_merge 2 'ブレース展開で --admin を足す形も止める（deny）' "gh pr merge 42 $M -A {x,--admin}"
+merge_reset
+run_merge 2 'グロブの値も止める（deny）' "gh pr merge 42 $M -A *"
+merge_reset
+run_merge 0 'リダイレクトの行き先の変数は止めない' "gh pr merge 42 $M 2>\"\$TMP/err\""
+merge_reset
+run_merge 2 '-A に --match-head-commit を取らせて変数を PR の指定にする形も止める（deny）' "gh pr merge --squash -A --match-head-commit \$X --match-head-commit $HEAD_SHA"
+merge_reset
+run_merge 0 '引用しない heredoc の複数行の置換は読めないので承認を求める（ask）' "cat <<EOF
+\$(echo a
+gh pr merge 42 --admin)
+EOF"
+expect '読み取れませんでした' '読めない heredoc を伝える'
+merge_reset
+run_merge 0 '引用しない heredoc の行継続も承認を求める（ask）' "cat <<EOF
+x \$\\
+(gh pr merge 42 --admin)
+EOF"
+expect '読み取れませんでした' '行継続を伝える'
+merge_reset
+run_merge 0 '置換の中の二重引用の中の置換も承認を求める（ask）' "cat <<EOF
+\$(echo \"\$(echo \")\")\"; gh pr merge 42 --admin)
+EOF"
+expect '読み取れませんでした' '入れ子を伝える'
+merge_reset
+run_merge 0 'gh を含まない heredoc の読めない置換は止めない' "cat <<EOF
+\$(echo a
+b)
+EOF"
+refute 'permissionDecision' '承認を求めない'
+merge_reset
+run_merge 2 '読めない heredoc があっても、ほかのマージは普段どおり止める（deny）' "cat <<EOF
+x \\
+y
+EOF
+gh pr merge 42 --admin"
+merge_reset
+run_merge 2 '読めない heredoc のあとの展開で書いたマージも止める（deny）' "cat <<EOF
+x \\
+y
+EOF
+G=g; \${G}h pr merge 42 --admin"
+merge_reset
+run_merge 2 '引用した #42 の後ろの --admin も読む（deny）' "gh pr merge --squash --match-head-commit $HEAD_SHA '#42' --admin"
+expect '--admin' '--admin を見落とさない'
+merge_reset
+run_merge 0 "ANSI-C の \$'…' は読めないので承認を求める（ask）" "echo \$'\\'' ; g\"h\" pr merge 42 --admin ; echo \\'"
+expect '読み取れませんでした' 'ANSI-C の引用を伝える'
+merge_reset
+run_merge 0 '置換の中の case は承認を求める（ask）' 'echo "$(case x in x) g""h pr merge 42 --admin;; esac)"'
+expect '読み取れませんでした' 'case を伝える'
+merge_reset
+run_merge 2 'コマンド名が置換のマージは止める（Claude が直せるので deny）' "\$(echo gh) pr merge 42 $M"
+expect '読めない書き方' '置換のコマンド名を通さない'
+merge_reset
+run_merge 2 'バッククォートの中のマージは止める（Claude が直せるので deny）' "echo \`gh pr merge 42 --squash\`"
+expect 'PR のマージを止めました' '置換の中の gh も数える'
+merge_reset
+run_merge 2 'timeout 越しで -R を挟むマージも止める（Claude が直せるので deny）' "timeout 60 gh -R geckou/derived-app pr merge 42 $M"
+expect '読めない書き方' 'コマンドの位置にない gh を数える'
+merge_reset
+run_merge 2 'xargs 越しで --repo を挟むマージも止める（Claude が直せるので deny）' "echo 42 | xargs gh --repo geckou/derived-app pr merge"
+expect 'PR のマージを止めました' '-R の値で数え方がずれない'
+merge_reset
+run_merge 2 'sh -c の中身のコメントの後ろのマージも止める（Claude が直せるので deny）' "sh -c 'true # x'; gh pr merge 42 --admin"
+expect 'PR のマージを止めました' 'コメントで後ろを見落とさない'
+merge_reset
+run_merge 2 'eval の中身のコメントの後ろのマージも止める（Claude が直せるので deny）' "eval 'echo a # b'; gh pr merge 42 --admin"
+expect 'PR のマージを止めました' 'eval でも見落とさない'
+merge_reset
+run_merge 2 'heredoc を含んで展開できない sh -c の中のマージも止める（Claude が直せるので deny）' "sh -c \"cat <<EOF
+x
+EOF
+gh pr merge 42 --admin\""
+expect '読めない書き方' '展開できない中身も見る'
+merge_reset
+run_merge 0 'コミットメッセージの本文に書いた gh pr merge では止めない' "git -C $OTHER commit -F - <<'EOF'
+docs: 手順を書く
+
+- 手順に gh pr merge の関門を足す
+EOF"
+refute 'PR のマージを止めました' '本文はデータとして読み飛ばす'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"PR Title","name":"lint","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"PR Title","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T02:00:00Z"},{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"}]')
+run_merge 0 '同じチェックの走り直しは最新だけを見る' "gh pr merge 42 $M"
+refute 'PR のマージを止めました' '古い失敗で止めない'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"PR Title","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"PR Title","name":"lint","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-23T02:00:00Z"}]')
+run_merge 2 '同じチェックの最新が失敗なら止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' '最新の失敗で止める'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"PR Title","name":"lint","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"PR Title","name":"lint","status":"QUEUED","conclusion":"","startedAt":"0001-01-01T00:00:00Z"}]')
+run_merge 2 '走り直しが実行待ちなら、前の成功があっても止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' '実行待ちを優先する'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' '' '[{"__typename":"CheckRun","workflowName":"CI","name":"ci","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-23T01:00:00Z"},{"__typename":"CheckRun","workflowName":"Branch Guard","name":"guard","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-23T01:00:00Z"}]')
+run_merge 2 '別のチェックのうち 1 つが失敗なら止める（Claude が直せるので deny）' "gh pr merge 42 $M"
+expect '緑でないチェック' '1 つでも失敗なら止める'
+merge_reset
+run_merge 2 'xargs 越しのマージは止める（Claude が直せるので deny）' "echo 42 | xargs gh pr merge $M"
+expect 'PR のマージを止めました' '読み切れない形で通さない'
+merge_reset
+run_merge 2 'if の条件に置いたマージは止める（Claude が直せるので deny）' "if gh pr merge 42 $M; then echo ok; fi"
+expect 'PR のマージを止めました' '後ろのコマンドで止める'
+merge_reset
+run_merge 2 '--admin=true も止める（Claude が直せるので deny）' "gh pr merge 42 --admin=true $M"
+expect '読めない書き方' '= 形のフラグを通さない'
+merge_reset
+run_merge 2 '束ねた短縮フラグ（-sd）も止める（Claude が直せるので deny）' "gh pr merge 42 -sd $M"
+expect '読めない書き方' '束ねた形を通さない'
+merge_reset
+run_merge 2 '--delete-branch=true も止める（Claude が直せるので deny）' "gh pr merge 42 --delete-branch=true $M"
+expect '読めない書き方' '= 形のフラグを通さない'
+merge_reset
+run_merge 2 '値をくっつけた -R も止める（Claude が直せるので deny）' "gh pr merge 42 -Rsomeorg/lib $M"
+expect '読めない書き方' 'くっつけた値を通さない'
+merge_reset
+run_merge 2 'グローバル位置の値をくっつけた -R も止める（Claude が直せるので deny）' "gh -Rsomeorg/lib pr merge 42 $M"
+expect '読めない書き方' 'くっつけた値を通さない'
+
+echo
+echo '=== gh pr merge: 確かめられないときは ask ==='
+merge_reset
+FAKE_VIEW_GRAPHQL_403=1
+run_merge 0 'GraphQL が使えない環境（リモートセッション）は ask' "gh pr merge 42 $M"
+expect 'GraphQL が使えず' 'この環境では確かめられないことを伝える'
+merge_reset
+FAKE_VIEW_FAIL=1
+run_merge 0 'GraphQL の 403 でない失敗は、環境のせいにしない' "gh pr merge 42 $M"
+refute 'GraphQL が使えず' '別の理由として伝える'
+expect 'PR の情報を取れませんでした' '取れなかったことを伝える（ask）'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' | jq '.state = "MERGED"')
+run_merge 0 'open でない PR は ask' "gh pr merge 42 $M"
+expect 'open ではありません' '状態を伝える'
+merge_reset
+FAKE_VIEW_FAIL=1
+run_merge 0 'gh pr view が失敗したら ask' "gh pr merge 42 $M"
+expect 'PR の情報を取れませんでした' '取れなかったことを伝える'
+merge_reset
+FAKE_API_FAIL=1
+run_merge 0 'gh api が失敗したら ask' "gh pr merge 42 $M"
+expect '認証アカウントを読めませんでした' '読めなかったことを伝える'
+merge_reset
+FAKE_API_FAIL_ON='*/reviews?*'
+run_merge 0 'レビューの一覧が読めなければ ask' "gh pr merge 42 $M"
+expect 'Copilot のレビューを読めませんでした' '読めなかったことを伝える'
+merge_reset
+FAKE_API_FAIL_ON='*/comments*'
+run_merge 0 'レビューの指摘が読めなければ ask' "gh pr merge 42 $M"
+expect '指摘を読めませんでした' '読めなかったことを伝える'
+merge_reset
+FAKE_API_FAIL_ON='graphql'
+run_merge 0 'スレッドが読めなければ ask' "gh pr merge 42 $M"
+expect 'スレッドを読めませんでした' '読めなかったことを伝える'
+merge_reset
+FAKE_THREADS='{"data":null}'
+run_merge 0 'スレッドの応答が読めない形なら ask' "gh pr merge 42 $M"
+expect 'スレッドを読めませんでした' '読めない応答で通さない'
+merge_reset
+FAKE_API_FAIL_ON='*/reviews/7'
+run_merge 0 '総評が読めなければ ask' "gh pr merge 42 $M"
+expect '総評を読めませんでした' '読めなかったことを伝える'
+merge_reset
+LAST_OUT=$(cd "$MERGE_REPO" && jq -n --arg c "gh pr merge 42 $M" '{tool_input:{command:$c}}' |
+  GH_HOST= PATH="$MERGE_BIN:$PATH" GH_REPO=someorg/lib FAKE_MERGE_LOG=$MERGE_LOG FAKE_VIEW=$FAKE_VIEW sh "$HOOK" 2>&1)
+gh_repo_status=$?
+expect 'GH_REPO / GH_HOST が設定された環境' 'フックの環境の GH_REPO で止める'
+if [ "$gh_repo_status" = 0 ]; then
+  pass=$((pass + 1)); echo 'ok   [0] GH_REPO の環境は ask（exit 0）'
+else
+  fail=$((fail + 1)); echo "FAIL GH_REPO の環境は ask（exit 0）: got $gh_repo_status"
+fi
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' | jq '.commits = null')
+run_merge 0 'コミットの一覧が読めなければ ask' "gh pr merge 42 $M"
+expect 'コミットの一覧' '読めなかったことを伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' | jq '.changedFiles = 120')
+run_merge 0 '変更ファイルが取り切れていなければ ask' "gh pr merge 42 $M"
+expect '変更ファイルの一覧が全部取れていません' '取り切れていないことを伝える'
+merge_reset
+run_merge 2 '--admin は止める（Claude が直せるので deny）' "gh pr merge 42 --admin $M"
+expect 'ブランチ保護' '迂回であることを伝える'
+merge_reset
+run_merge 2 '--delete-branch は止める（Claude が直せるので deny）' "gh pr merge 42 -d $M"
+expect 'ブランチの削除' '削除を伴うことを伝える'
+merge_reset
+FAKE_VIEW=$(view_json release/1.0.0 'feat: 何か' | jq '.isDraft = true')
+run_merge 0 'Draft は ask' "gh pr merge 42 $M"
+expect 'Draft' 'Draft であることを伝える'
+merge_reset
+LAST_OUT=$(cd "$OTHER" && jq -n --arg c "gh pr merge 42 $M" '{tool_input:{command:$c}}' |
+  GH_REPO= GH_HOST= PATH="$MERGE_BIN:$PATH" CLAUDE_PROJECT_DIR=$MERGE_REPO FAKE_MERGE_LOG=$MERGE_LOG FAKE_VIEW=$FAKE_VIEW \
+    FAKE_REVIEWS=$FAKE_REVIEWS FAKE_REVIEW=$FAKE_REVIEW FAKE_REVIEW_COMMENTS=$FAKE_REVIEW_COMMENTS \
+    FAKE_THREADS=$FAKE_THREADS sh "$HOOK" 2>&1)
+project_dir_status=$?
+refute 'PR のマージを止めました' 'このリポジトリかどうかは CLAUDE_PROJECT_DIR の remote で決める'
+if [ "$project_dir_status" = 0 ]; then
+  pass=$((pass + 1)); echo 'ok   [0] CLAUDE_PROJECT_DIR の remote で通す（exit 0）'
+else
+  fail=$((fail + 1)); echo "FAIL CLAUDE_PROJECT_DIR の remote で通す（exit 0）: got $project_dir_status"
+fi
+merge_reset
+git -C "$MERGE_REPO" remote remove origin
+run_merge 0 'remote が無ければ ask' "gh pr merge 42 $M"
+expect 'owner/repo を読めませんでした' 'remote を読めないことを伝える'
+git -C "$MERGE_REPO" remote add origin https://github.com/geckou/derived-app.git
+
+
+echo
+echo '=== gh pr merge: jq が無い環境 ==='
+# jq が無いとフック全体が何もしないが、マージだけは止める（確かめずに通さない）
+NOJQ_BIN=$SANDBOX/nojq-bin
+mkdir -p "$NOJQ_BIN"
+for tool in cat grep; do
+  ln -sf "$(command -v "$tool")" "$NOJQ_BIN/$tool"
+done
+nojq_run() {
+  LAST_OUT=$(printf '%s' "$2" | PATH="$NOJQ_BIN" "$(command -v sh)" "$HOOK" 2>&1)
+  status=$?
+  if [ "$status" = "$1" ]; then
+    pass=$((pass + 1)); printf 'ok   [%s] %s\n' "$status" "$3"
+  else
+    fail=$((fail + 1)); printf 'FAIL [want %s got %s] %s\n     out: %s\n' "$1" "$status" "$3" "$LAST_OUT"
+  fi
+}
+nojq_run 0 '{"tool_input":{"command":"gh pr merge 42 --squash"}}' 'jq が無くてもマージは止める（ask）'
+expect 'jq が無いため' '理由を伝える'
+expect '"permissionDecision":"ask"' '承認を求める'
+nojq_run 0 '{"tool_input":{"command":"gh api graphql -f query=\\"mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }\\""}}' 'jq が無くても、自動マージの予約は止める（ask）'
+expect '"permissionDecision":"ask"' '自動マージの予約にも承認を求める'
+nojq_run 0 '{"tool_input":{"command":"gh api graphql --input m.json"}}' 'jq が無いと、中身の読めない GraphQL も止める（ask）'
+expect '"permissionDecision":"ask"' 'GraphQL に承認を求める'
+nojq_run 0 '{"tool_input":{"command":"gh pr \\"merge\\" 42"}}' 'jq が無くても、引用した merge は止める（ask）'
+expect '"permissionDecision":"ask"' '引用した merge にも承認を求める'
+nojq_run 0 '{"tool_input":{"command":"ls apps/api/src/graphql"}}' 'jq が無くても、gh api 以外の graphql の語では止めない'
+refute 'permissionDecision' '承認を求めない'
+nojq_run 0 '{"tool_input":{"command":"git status"}}' 'jq が無いとマージ以外は何もしない'
+refute 'permissionDecision' '承認を求めない'
+nojq_run 0 '{"tool_input":{"command":"git checkout -b feat/merge-gate"}}' 'jq が無くても、ブランチ名の merge では止めない'
+refute 'permissionDecision' '承認を求めない'
+nojq_run 0 '{"tool_input":{"command":"gh pr \\\nmerge 1"}}' 'jq が無くても、行継続を挟んだマージは止める（ask）'
+expect '"permissionDecision":"ask"' '行継続でも承認を求める'
+
+echo
+echo '=== gh pr merge: gh が無い環境 ==='
+NOGH_BIN=$SANDBOX/nogh-bin
+mkdir -p "$NOGH_BIN"
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+  [ -d "$dir" ] || continue
+  case $dir in ("$MERGE_BIN" | "$SANDBOX"/*) continue ;; esac
+  for tool in "$dir"/*; do
+    name=${tool##*/}
+    [ "$name" = gh ] && continue
+    [ -e "$NOGH_BIN/$name" ] || ln -s "$tool" "$NOGH_BIN/$name" 2>/dev/null
+  done
+done
+IFS=$old_ifs
+LAST_OUT=$(cd "$MERGE_REPO" && jq -n --arg c "gh pr merge 42 --squash --match-head-commit $HEAD_SHA" '{tool_input:{command:$c}}' |
+  env -u GH_REPO -u GH_HOST PATH="$NOGH_BIN" sh "$HOOK" 2>&1)
+nogh_status=$?
+expect 'gh が無いため' 'gh が無ければ ask にする'
+if [ "$nogh_status" = 0 ]; then
+  pass=$((pass + 1)); echo 'ok   [0] gh が無いときは ask（exit 0）'
+else
+  fail=$((fail + 1)); echo "FAIL gh が無いときは ask（exit 0）: got $nogh_status"
+fi
 
 # ---- stop-pr-reminder.sh ----
 #

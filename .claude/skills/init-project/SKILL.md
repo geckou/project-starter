@@ -210,7 +210,8 @@ gh api repos/{owner}/{repo}/rulesets \
   --input .github/rulesets/copilot-review.json
 ```
 
-PR ごとにレビューを依頼する手間が無くなる。`production.json` とは別の ruleset なので、
+PR を開いたときのレビューは自動で走る（指摘を直して push したあとの再レビューは依頼する。
+→ `.claude/docs/git-workflow.md`「PR を出してからマージまで」）。`production.json` とは別の ruleset なので、
 プランの都合で `production.json` を取り込めない場合でもこちらだけ入れられる。
 詳細は `.claude/docs/git-workflow.md`「Copilot の自動レビュー」を参照。
 

@@ -89,7 +89,9 @@ git merge origin/release/1.0.0      # そのリリースに載せる場合のみ
 次の操作は禁止ではないが、実行前にユーザーへの確認を求める（CLAUDE.md「自律性の境界」で
 「その場で止めて聞く」に置いているもの）。
 
-- `gh pr merge`（PR のマージ。マージの判断は人がする）
+- `gh pr merge` のうち、リリースの PR と、人の判断が要る・確かめられない PR のマージ
+  （→「PR を出してからマージまで」）。CI が実行中・Copilot の指摘が残るなど、Claude が直せる理由の
+  あるマージは確認ではなくブロックする
 - ブランチの削除（`git branch -d/-D`、`git push --delete`、`git push origin :<branch>`、`git push --prune`）
 - 作業ブランチへの force push（`production` / `release/*` へのものは禁止）
 - タグの force push（リモートのタグを別のコミットへ動かす操作）
@@ -792,10 +794,11 @@ gh api repos/{owner}/{repo}/rulesets \
 内容: production の削除・force push 禁止、PR 必須（**承認は 0 件**）、Required status checks（`guard` / `ci / ci`）。
 `hotfix/*` の緊急セルフマージを許す場合は、取り込み後に UI で bypass 設定を調整する。
 
-⚠️ **承認を既定で 0 件にしている理由。** このテンプレートは「PR を出すのは AI、マージの判断は人」
-（CLAUDE.md）というモデルで、**マージボタンを押す人間が既にゲートになっている**。ここを 1 件以上に
-すると、もう 1 人の人間を要求することになり、レビュー担当が実質 1 人の構成では**自分の PR を自分で
-承認できない**（GitHub の仕様）ため、出した PR が軒並みマージできなくなる。
+⚠️ **承認を既定で 0 件にしている理由。** 派生プロジェクトでは、`production` へのマージ（リリース）は
+人が判断する（CLAUDE.md「PR を出して、マージまで進める」）ので、**マージボタンを押す人間が既に
+ゲートになっている**。ここを 1 件以上にすると、もう 1 人の人間を要求することになり、レビュー担当が
+実質 1 人の構成では**自分の PR を自分で承認できない**（GitHub の仕様）ため、出した PR が軒並み
+マージできなくなる。
 
 承認 0 件でも、**PR 必須（直接 push 禁止）と Required status checks は効く** — この ruleset の
 主目的である「赤い PR をマージできなくする」は保たれる。複数人でレビューを回すプロジェクトは、
@@ -1024,8 +1027,9 @@ reusable workflow の `actions/checkout` は**呼び出し元のリポジトリ*
 外れると互換性の判断が効かなくなる**。
 
 **必須チェックにはしない。** 「規約違反は警告のみでコミットをブロックしない」という方針
-（CLAUDE.md）に揃え、マージするかどうかは人が決める。`.github/rulesets/production.json` の
-required status checks にも入れていない。
+（CLAUDE.md）に揃え、`.github/rulesets/production.json` の required status checks にも入れていない。
+ただし AI がマージするときは、赤いチェックが 1 つでも残っていればマージしない（`pre-git-guard.sh` が
+緑でないチェックのある PR のマージをブロックする）。
 
 これも reusable workflow として参照できる。
 
@@ -1037,7 +1041,7 @@ jobs:
 
 ## Copilot の自動レビュー
 
-PR ごとに手でレビューを依頼しなくて済むよう、**Copilot code review を ruleset で常時 ON にする**。
+PR を開いたときのレビューを手で依頼しなくて済むよう（直して push したあとの再レビューは依頼する）、**Copilot code review を ruleset で常時 ON にする**。
 定義は `.github/rulesets/copilot-review.json`。取り込みは production の保護と同じ手順:
 
 ```bash
@@ -1056,12 +1060,112 @@ gh api repos/{owner}/{repo}/rulesets \
 
 | パラメータ | 既定 | 意味 |
 | --- | --- | --- |
-| `review_on_push` | `false` | PR を開いたときだけレビューする。`true` にすると push のたびに走る（差分が細かいうちに気付けるが、コメントとコストは増える） |
+| `review_on_push` | `false` | PR を開いたときだけレビューする。`true` にすると push のたびに走る（差分が細かいうちに気付けるが、コメントとコストは増える）。`false` のまま指摘を直したら、再レビューは手で依頼する（→「PR を出してからマージまで」） |
 | `review_draft_pull_requests` | `false` | Draft のうちはレビューしない。`true` にすると人にレビューを頼む前に机上のミスを拾える |
 
 レビューの観点と言語は `.github/copilot-instructions.md` が決める。Copilot code review が
 使えるプラン・組織設定でない場合は取り込みが失敗する（その場合は `.github/workflows/claude.yml`
-の auto-review だけで運用する。両方入れて二重にレビューさせてもよい）。
+の auto-review だけで運用する。両方入れて二重にレビューさせてもよい）。auto-review だけの構成では
+Copilot のレビューが無いので、AI はマージまで進めず PR を出して止める（CLAUDE.md「止める条件」）。
+フックもマージを止めるので、リリースを含めて人が GitHub の画面でマージする。
+
+## PR を出してからマージまで
+
+CLAUDE.md「PR を出して、マージまで進める」の 4・5 の手順で使うコマンド。何がリリースで、どこで
+止めるかは CLAUDE.md が正。
+
+### Copilot のレビューを待つ
+
+Copilot のレビューは PR を開いてから数分で届く。最新のレビューが最新のコミットに対するものかを見る。
+
+```bash
+gh pr view <番号> --json headRefOid --jq .headRefOid
+gh api "repos/{owner}/{repo}/pulls/<番号>/reviews?per_page=100" \
+  --jq '[.[] | select(.user.login == "copilot-pull-request-reviewer[bot]")] | last | {id, commit_id, body}'
+```
+
+`commit_id` が最新のコミットと違えば、まだ来ていない（1 分おきに見る）。15 分待っても来なければ
+下の再依頼を 1 度だけ行い、それでも来なければ止めてユーザーに伝える。
+
+### 指摘を読んで直す
+
+行への指摘に加えて、会話欄のコメントとレビューの本文（`gh pr view <番号> --comments`）も読む。
+Claude の自動レビュー（`claude.yml`）の指摘や、人の「マージを待って」はここに出ることがあり、
+フックはここまでは見ない。人の判断が要ることが書かれていれば止める。
+
+```bash
+gh api "repos/{owner}/{repo}/pulls/<番号>/reviews/<レビューの id>/comments?per_page=100" \
+  --jq '.[] | {id, path, line, body}'
+```
+
+- 正しい指摘は直す。差分の外にある同じ形の箇所も探して直す（同じ指摘を次の回でもらわないため）
+- 同意できない指摘は、その指摘に理由を返信する（理由は差分から読めるよう、コメントか命名にも入れる）。
+  **そのスレッドは resolve しない**。退けるかどうかは人の判断なので、スレッドが残ることでマージが止まる
+  - `gh api -X POST "repos/{owner}/{repo}/pulls/<番号>/comments/<指摘の id>/replies" -f body='<理由>'`
+- 直したら DoD を通し、セルフレビュー（`/review`）を指摘がなくなるまで回してから push する
+- **直した**自動レビュー（Copilot など bot）の指摘のスレッドは、返信せずに resolve する（返信は「同意できない」の
+  印で、返信のある未解決のスレッドはフックが人の判断に回す）。**人（本人を含む）が始めたスレッドは
+  resolve しない**。直しても残し、直したことをユーザーに伝える（resolve するかは人が決める）。Copilot は再レビューで同じ指摘を繰り返さないので、
+  最新のレビューが 0 件でも、前の回の指摘が残っていないかはスレッドでしか分からない
+  （`pre-git-guard.sh` は resolve していない自動レビューのスレッドが残っていれば、outdated でも止める。
+  指摘した行が変わっただけで直ったとは限らないため）
+- Copilot の旧形式の総評にある「信頼度が低くて伏せた指摘（Comments suppressed due to low confidence）」は
+  指摘に数えない。読んで、直すべきものがあれば直す
+
+```bash
+# スレッドの id（PRRT_…）と状態
+gh api graphql -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) {
+  pullRequest(number: $n) { reviewThreads(first: 100) { nodes { id isResolved isOutdated
+  comments(first: 1) { nodes { author { login } body } } } } } } }' \
+  -F o='{owner}' -F r='{repo}' -F n=<番号>
+gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }' \
+  -f id=<スレッドの id>
+```
+
+### もう一度レビューを依頼する
+
+`review_on_push` が `false`（既定）なので、push しただけでは再レビューされない。
+
+```bash
+gh pr edit <番号> --add-reviewer @copilot
+# 古い gh で @copilot を受け付けないときは REST で
+gh api -X POST "repos/{owner}/{repo}/pulls/<番号>/requested_reviewers" \
+  -f 'reviewers[]=copilot-pull-request-reviewer[bot]'
+```
+
+最新のコミットに対するレビューで、**行への指摘が 0 件**、総評が「Approval recommended」（旧形式なら
+「generated no comments / no new comments」）になるまで繰り返す（10 回回しても尽きなければ止める）。総評が「Changes recommended」なら直して再依頼する。
+「Needs a closer look」は回しても消えない（静的なレビューで確かめられない点がある）ので止める。
+同意できずに返信した指摘（resolve していないスレッド）が残っていれば、それも人の判断なので止める。
+人が退けるときは、ユーザーが「退けてマージしてよい」と言ってから `gh pr merge` を実行し、スレッドは
+resolve せずにフックの確認で承認してもらう。先に resolve した場合は、
+同じコミットのまま Copilot に再レビューを依頼すると、指摘 0 件のレビューで関門を通る。
+
+### マージする
+
+```bash
+gh pr checks <番号>                                  # 全部緑か（実行中なら待つ）
+gh pr view <番号> --json headRefOid --jq .headRefOid # レビューと CI を確かめたコミット
+gh pr merge <番号> --squash --match-head-commit <その SHA>
+```
+
+`--match-head-commit` は、確かめたあとに push されたコミットを一緒にマージしないため（違えば
+GitHub が断る）。マージは他のコマンドと繋げず単独で実行し、`--delete-branch` は付けない。
+
+`pre-git-guard.sh` がマージの手前で同じ条件（リリースでないこと・このリポジトリの自分の PR・
+`--match-head-commit` が最新コミット・CI が緑・Copilot の最新レビューが最新のコミット宛てで
+指摘 0 件・総評・未解決のスレッド）を確かめる。自分で直せる理由なら
+ブロックして理由を返し、人の判断が要るもの・確かめられないものはユーザーの承認を求める。どちらも
+迂回せず理由を直す。リリースの PR は人がマージする（頼まれたときだけ Claude が実行し、フックの確認で
+承認してもらう）。人の判断が要る理由と Claude が直せる理由が両方あるときは、直せる理由が先に返る。例外は、返信して残した
+自動レビューの指摘と、PR の情報が取れない・open でないなど確かめられないもので、その時点で承認を求める
+（後ろの検査は見ない）。承認の画面には、それまでに
+見つかった人の判断が要る理由がすべて並ぶ。
+
+フックが通すのは「止めない」というだけで、Claude Code の権限設定が `gh pr merge` を許可していなければ
+実行前の確認はそのまま出る。確認なしで進めたい場合は、ユーザーが権限設定で許可する
+（例: このリポジトリの `settings.local.json` か、ユーザー設定の `settings.json` の `"permissions": {"allow": ["Bash(gh pr merge:*)"]}`）。
+許可していても、フックが止める（deny / ask）ものはそのまま止まる。
 
 ## Template Sync の有効化（派生プロジェクト）
 
