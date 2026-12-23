@@ -1,6 +1,6 @@
 name: Branch Guard
 
-# マージルール（CLAUDE.md / .claude/docs/git-workflow.md）の機械的チェック。
+# マージルール（.claude/rules/git.md / .claude/docs/git-workflow.md）の機械的チェック。
 #
 # 注意: Free プランのプライベートリポジトリでは Required status checks が使えないため、
 # このワークフローは「赤い ✗ による可視化」であり、物理的なマージブロックではない。
@@ -21,7 +21,7 @@ permissions:
 jobs:
   guard:
     runs-on: ubuntu-latest
-    # テンプレート本体（geckou/project-starter）はマージルールの適用外（CLAUDE.md 参照）
+    # テンプレート本体（geckou/project-starter）はマージルールの適用外（.claude/rules/git.md 参照）
     if: github.repository != 'geckou/project-starter'
 
     steps:

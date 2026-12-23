@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Stop フック: コードの未コミット変更があるとき DoD を自動実行し、
 # 失敗していれば停止をブロックして修正を促す（フック起因の継続中は 1 セッションで 1 回まで）
-# CLAUDE.md「機能の完了条件（Definition of Done）」の機械判定
+# .claude/rules/workflow.md「機能の完了条件（Definition of Done）」の機械判定
 #
 # 実行するコマンド・対象拡張子はスタック依存のため config.sh に置く（無ければ既定値で動く）
 

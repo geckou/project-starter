@@ -12,7 +12,7 @@ export const commonIgnores = [
 ]
 
 // フォーマット系ルールは Prettier に委譲するため、ここには書かない
-// （eslint-config-prettier で無効化済み。CLAUDE.md「コーディング規約」）
+// （eslint-config-prettier で無効化済み。.claude/rules/coding.md「コーディング規約」）
 export const sharedRules = {
   '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
 }

@@ -16,7 +16,7 @@
 
 | 層 | 中身 | スタック依存 |
 | --- | --- | --- |
-| **第0層（制約層）** | `.claude/hooks/`、`CLAUDE.md` の規約、プロセス系スキル（`/kickoff` `/next` `/questions` `/wrap-up` `/new-skill`）、commitlint・ESLint 共通ルール・Prettier | **なし** |
+| **第0層（制約層）** | `.claude/hooks/`、`.claude/rules/` の共通ルール、プロセス系スキル（`/kickoff` `/next` `/questions` `/wrap-up` `/new-skill`）、commitlint・ESLint 共通ルール・Prettier | **なし** |
 | **スタック層** | Next.js + Firebase Hosting + CI/deploy + 環境切替、Firebase（Auth/Firestore/Storage）、Expo、課金 | あり |
 
 **第0層はスタック層に属さない。** スタックが変わっても、規約を機械的に強制する仕組みはそのまま使える。
@@ -320,7 +320,7 @@ yarn firebase:emulators
 ### 止まらずに進む仕組み
 
 確認のたびに作業が止まると、人の空き時間が「AI が待っている状態」で埋まる。
-そうならないよう、判断が要る場面での動きを規約で決めてある（[CLAUDE.md](CLAUDE.md)「自律性の境界」）。
+そうならないよう、判断が要る場面での動きを規約で決めてある（[`.claude/rules/workflow.md`](.claude/rules/workflow.md)「自律性の境界」）。
 
 | 出てきたもの | AI の動き | 人がやること |
 |---|---|---|
@@ -335,7 +335,7 @@ PR は DoD（type-check / lint / test）とセルフレビュー（`/review`）�
 Copilot のレビューも指摘がなくなるまで回し、CI が緑ならマージする（`.claude/settings.json` が
 `gh pr merge` を許可しているので、フックが通したマージは確認なしで進む。リリースや人の判断が要るものは、
 フックが確認を出す）。人がやるのはリリース
-（本番に出す PR など）と、人の判断が要って止まったものの判断だけ（[`.claude/docs/merge-flow.md`](.claude/docs/merge-flow.md)）。
+（本番に出す PR など）と、人の判断が要って止まったものの判断だけ（[`.claude/rules/merge-flow.md`](.claude/rules/merge-flow.md)）。
 
 **進められる作業が尽きたら、そこで聞く。** キューは待ち行列であって逃げ場ではない。
 
@@ -574,7 +574,7 @@ yarn dev:web
 ## 命名規則
 
 ファイル名・変数・型名・CSS クラス名のケースは
-[CLAUDE.md](CLAUDE.md) の「コーディング規約」を参照。
+[`.claude/rules/coding.md`](.claude/rules/coding.md) の「コーディング規約」を参照。
 ESLint / Prettier で強制できる範囲は各ワークスペースの設定に入っている。
 
 ---
@@ -585,7 +585,7 @@ ESLint / Prettier で強制できる範囲は各ワークスペースの設定�
 （例外: QA 修正の `fix/*` は対象の `release/*` から切ってよい）。
 
 - ブランチ命名規則・コミットメッセージ規約・マージルール →
-  [CLAUDE.md](CLAUDE.md) の「Git ブランチ運用」。
+  [`.claude/rules/git.md`](.claude/rules/git.md) の「Git ブランチ運用」。
   `.claude/hooks/pre-git-guard.sh` が実行前に検証し、違反はブロックされる
 - リリースフロー・マルチ環境構成・GitHub Secrets の登録 →
   [.claude/docs/git-workflow.md](.claude/docs/git-workflow.md)

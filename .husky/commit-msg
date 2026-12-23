@@ -1,3 +1,3 @@
 #!/usr/bin/env sh
-# 規約違反は警告のみ表示し、コミットはブロックしない（CLAUDE.md 参照）
+# 規約違反は警告のみ表示し、コミットはブロックしない（.claude/rules/git.md 参照）
 yarn commitlint --edit "$1" || true

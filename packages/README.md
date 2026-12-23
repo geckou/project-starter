@@ -34,7 +34,7 @@ ESLint はサブパスで層に対応する。`.` は TypeScript パッケージ
 **プリセットは重ねて使わない**（それぞれ単独で完結する。重ねると同じプラグインを
 別々の実体で登録することになり、ESLint が `Cannot redefine plugin` で落ちる）。
 
-⚠️ commitlint の `type-enum` の値は、CLAUDE.md「Git ブランチ運用」と
+⚠️ commitlint の `type-enum` の値は、`.claude/rules/git.md`「Git ブランチ運用」と
 `.claude/hooks/pre-git-guard.sh` にもある。フックはシェルなので npm パッケージを
 参照できず、**ここだけは重複が残る**。type を増減するときは 3 箇所とも直す。
 

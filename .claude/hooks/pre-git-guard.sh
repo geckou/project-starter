@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# PreToolUse (Bash) フック: CLAUDE.md「Git ブランチ運用」の規約を
+# PreToolUse (Bash) フック: .claude/rules/git.md「Git ブランチ運用」の規約を
 # 実行前に検証する。
 #
 # 機械的に白黒つく違反は deny（exit 2 でブロック。Claude が自力で直して再実行できる）、
@@ -12,7 +12,7 @@ input=$(cat)
 # （確かめられないものは ask。理由の文は固定なので jq を使わずに出す）
 if ! command -v jq >/dev/null 2>&1; then
   if printf '%s' "$input" | grep -Eq 'pr([[:space:]]|\\|\\n|\\t|\\"|'"'"')+merge|pulls/[^/"]*/merge|auto_merge|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|gh[[:space:]].*api.*graphql'; then
-    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"PR のマージを止めました: jq が無いため、条件（リリースでないこと・CI・Copilot のレビュー）を確かめられません。マージしてよいかはユーザーが決めます（.claude/docs/merge-flow.md）。"}}'
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"PR のマージを止めました: jq が無いため、条件（リリースでないこと・CI・Copilot のレビュー）を確かめられません。マージしてよいかはユーザーが決めます（.claude/rules/merge-flow.md）。"}}'
     exit 0
   fi
   exit 0
@@ -26,7 +26,7 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty')
 # `git commit -F -` の件名を取り出すときだけこちらを見る
 raw_cmd=$cmd
 
-DOC='詳細は CLAUDE.md「Git ブランチ運用」/ .claude/docs/git-workflow.md を参照。'
+DOC='詳細は .claude/rules/git.md「Git ブランチ運用」/ .claude/docs/git-workflow.md を参照。'
 
 deny() {
   printf '%s\n%s\n' "$1" "$DOC" >&2
@@ -607,7 +607,7 @@ while [ "$unwrap_count" -lt 3 ]; do
   unwrap_count=$((unwrap_count + 1))
 done
 
-# gh pr merge の可否を決める（.claude/docs/merge-flow.md）。
+# gh pr merge の可否を決める（.claude/rules/merge-flow.md）。
 # 引数は下の awk が出す 13 行（該当した数 / --repo / PR の指定 / --admin / 前置きの VAR=値 /
 # --delete-branch / --match-head-commit の値 / gh api 経由 / ほかのコマンドの有無 /
 # 読めない書き方 / コミットの件名・本文の上書き / squash 以外のマージ方法 / --auto）。
@@ -632,7 +632,7 @@ merge_ask() {
 $_pending_ask"
   fi
   ask "PR のマージを止めました: $1
-リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑なら AI がマージしてよい（.claude/docs/merge-flow.md）。これは人の判断が要るか、フックが確かめられない場合です。マージしてよいかはユーザーが決めます。"
+リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑なら AI がマージしてよい（.claude/rules/merge-flow.md）。これは人の判断が要るか、フックが確かめられない場合です。マージしてよいかはユーザーが決めます。"
 }
 
 # 人の判断が要る理由は、見つけた時点では ask にせず最後まで持ち越す。後ろに Claude が直せる
@@ -659,7 +659,7 @@ $_pending_ask" \
     exit 2
   fi
   printf '%s\n%s\n' "PR のマージを止めました: $1" \
-    'リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑ならマージしてよい（.claude/docs/merge-flow.md）。上の理由を直すか待ってから実行し直してください。自分では解消できない理由なら、マージせずにユーザーへ伝えてください。' >&2
+    'リリース以外の PR は、DoD・セルフレビュー（/review）・Copilot のレビューを指摘がなくなるまで回し、CI が緑ならマージしてよい（.claude/rules/merge-flow.md）。上の理由を直すか待ってから実行し直してください。自分では解消できない理由なら、マージせずにユーザーへ伝えてください。' >&2
   exit 2
 }
 
@@ -680,7 +680,7 @@ remote_slug() {
 
 check_pr_merge() {
   _pending_ask=''
-  # GitHub Actions 上のセッションは PR を出すところまでで止める（.claude/docs/merge-flow.md）。
+  # GitHub Actions 上のセッションは PR を出すところまでで止める（.claude/rules/merge-flow.md）。
   # settings.json の許可は Actions 上の Claude にも効くので、ここで必ず止める
   [ "${GITHUB_ACTIONS:-}" = true ] &&
     merge_deny 'GitHub Actions 上のセッションはマージしません。PR を出したところで止めて、マージは人か手元のセッションに任せてください。'
@@ -737,7 +737,7 @@ check_pr_merge() {
     merge_ask '一時ファイルを作れませんでした。'
   if ! _view=$(gh "$@" --json number,url,state,isDraft,baseRefName,headRefName,headRefOid,title,body,author,reviewDecision,latestReviews,commits,files,changedFiles,statusCheckRollup 2>"$_view_err"); then
     # Claude Code のリモートセッション（Web 等）では GitHub の GraphQL が使えず、gh pr view が
-    # 失敗する。その環境では条件を確かめられないので、マージは人に回す（.claude/docs/merge-flow.md「止める条件」）
+    # 失敗する。その環境では条件を確かめられないので、マージは人に回す（.claude/rules/merge-flow.md「止める条件」）
     if grep -q 'GraphQL' "$_view_err" 2>/dev/null && grep -q '403' "$_view_err" 2>/dev/null; then
       rm -f "$_view_err"
       merge_ask 'この環境では GitHub の GraphQL が使えず（リモートセッションなど）、PR の状態を確かめられません。マージは人が判断します。'
@@ -984,7 +984,7 @@ check_pr_merge() {
 }
 
 # --- PR のマージ --------------------------------------------------------
-# .claude/docs/merge-flow.md の関門。リリース以外の PR は、
+# .claude/rules/merge-flow.md の関門。リリース以外の PR は、
 # セルフレビューと Copilot のレビューが尽きていれば AI がマージしてよい。ここでは
 # そのうち**機械的に確かめられる条件**（リリースでないこと・CI が緑・Copilot の最新の
 # レビューが最新のコミットに対するもので、指摘が残っていないこと）を見て、満たして
@@ -2994,7 +2994,7 @@ fi
 
 # --- コミット -----------------------------------------------------------
 # コミットが起きるブランチは、フック実行時の HEAD とは限らない。
-# CLAUDE.md「Git ブランチ運用」が勧める手順を 1 コマンドで書くと
+# .claude/rules/git.md「Git ブランチ運用」が勧める手順を 1 コマンドで書くと
 # （`git checkout -b feat/x && git commit -m "feat: x"`）、HEAD だけで判定した
 # 場合に production 上での「直接コミット」と誤判定してブロックしてしまう。
 # git commit より前のセグメントにあるブランチ切り替えを拾って判定に使う。
@@ -3362,7 +3362,7 @@ if has '(^|[[:space:]])git[[:space:]]+push'; then
   fi
 
   # --prune は refspec に無いブランチをリモートから削除する。ブランチの削除は
-  # 「その場で止めて聞く」対象（CLAUDE.md「自律性の境界」）
+  # 「その場で止めて聞く」対象（.claude/rules/workflow.md「自律性の境界」）
   if has '(^|[[:space:]])git[[:space:]]+push[^|;&]*[[:space:]]--prune([[:space:]]|$)'; then
     ask 'git push --prune はリモートのブランチを削除します（refspec に含まれないものが対象）。実行してよいかユーザーに確認してください。'
   fi
@@ -3464,7 +3464,7 @@ if has '(^|[[:space:]])git[[:space:]]+push'; then
       if [ "$verdict" -eq 0 ] && [ "$force" = "1" ]; then
         case "$dst" in
           (production | release/*) verdict=11 ;;
-          # 履歴の書き換えは「その場で止めて聞く」対象（CLAUDE.md「自律性の境界」）。
+          # 履歴の書き換えは「その場で止めて聞く」対象（.claude/rules/workflow.md「自律性の境界」）。
           # 作業ブランチでも、他人がチェックアウトしていれば取り返しがつかない
           (*) verdict=14 ;;
         esac
@@ -3506,32 +3506,32 @@ if has '(^|[[:space:]])git[[:space:]]+push'; then
       deny 'refspec にグロブ（*）や変数・コマンド置換を含む push は禁止です。宛先を決められないため、production への push かどうかを検査できません。push するブランチを明示してください。'
       ;;
     14)
-      ask '作業ブランチへの force push は履歴の書き換えです（CLAUDE.md「自律性の境界」で「その場で止めて聞く」に置いている操作）。他の人がそのブランチをチェックアウトしていると取り返しがつきません。実行してよいかユーザーに確認してください。'
+      ask '作業ブランチへの force push は履歴の書き換えです（.claude/rules/workflow.md「自律性の境界」で「その場で止めて聞く」に置いている操作）。他の人がそのブランチをチェックアウトしていると取り返しがつきません。実行してよいかユーザーに確認してください。'
       ;;
     15)
-      ask 'タグの force push は、リモートのタグを別のコミットへ動かす操作です（CLAUDE.md「自律性の境界」の「履歴の書き換え」）。取り込み済みの環境とタグの指す先がずれます。実行してよいかユーザーに確認してください。'
+      ask 'タグの force push は、リモートのタグを別のコミットへ動かす操作です（.claude/rules/workflow.md「自律性の境界」の「履歴の書き換え」）。取り込み済みの環境とタグの指す先がずれます。実行してよいかユーザーに確認してください。'
       ;;
   esac
 fi
 
 # --- ブランチの削除 -----------------------------------------------------
 # ローカル（git branch -d/-D）もリモート（push --delete / push origin :branch）も
-# 「その場で止めて聞く」対象（CLAUDE.md「自律性の境界」）。--prune は push の節で見る
+# 「その場で止めて聞く」対象（.claude/rules/workflow.md「自律性の境界」）。--prune は push の節で見る
 #
 # 短縮フラグは束ねて書ける（-df / -dr / -Dr）。expand() は commit / push の行にしか
 # 掛からない（-m / -F / -t の値を飛ばす処理が commit 前提のため）ので、ここでは
 # 束の中の d / D を直接見る。git branch の短縮フラグで d / D を含むのは削除だけ
 if has '(^|[[:space:]])git[[:space:]]+branch[^|;&]*[[:space:]](-[A-Za-z]*[dD][A-Za-z]*|--delete)([[:space:]]|$)'; then
-  ask 'ブランチの削除はユーザーが判断します（CLAUDE.md「自律性の境界」）。削除してよいかユーザーに確認してください。'
+  ask 'ブランチの削除はユーザーが判断します（.claude/rules/workflow.md「自律性の境界」）。削除してよいかユーザーに確認してください。'
 fi
 
 if has '(^|[[:space:]])git[[:space:]]+push[^|;&]*[[:space:]](-d|--delete)([[:space:]]|$)' ||
   has '(^|[[:space:]])git[[:space:]]+push[^|;&]*[[:space:]]"?'"'"'?:'; then
-  ask 'リモートのブランチ削除はユーザーが判断します（CLAUDE.md「自律性の境界」）。削除してよいかユーザーに確認してください。'
+  ask 'リモートのブランチ削除はユーザーが判断します（.claude/rules/workflow.md「自律性の境界」）。削除してよいかユーザーに確認してください。'
 fi
 
 # --- feat/* 同士のマージ ------------------------------------------------
-# CLAUDE.md「マージルール」で禁止している。作業が絡まってレビュー単位が崩れ、
+# .claude/rules/git.md「マージルール」で禁止している。作業が絡まってレビュー単位が崩れ、
 # 一方だけをリリースへ回す選択ができなくなる。
 #
 # 見るのは merge だけではない。rebase / pull / cherry-pick でも同じ結果
@@ -3573,7 +3573,7 @@ if [ "${current#feat/}" != "$current" ]; then
     esac
     [ "$source" = "$current" ] && continue
 
-    ask 'feat/* 同士の取り込み（merge / rebase / pull / cherry-pick）は CLAUDE.md「マージルール」で禁止しています（レビュー単位が崩れ、一方だけをリリースへ回せなくなります）。必要なら release/* 経由にするか、実行してよいかユーザーに確認してください。'
+    ask 'feat/* 同士の取り込み（merge / rebase / pull / cherry-pick）は .claude/rules/git.md「マージルール」で禁止しています（レビュー単位が崩れ、一方だけをリリースへ回せなくなります）。必要なら release/* 経由にするか、実行してよいかユーザーに確認してください。'
   done
 fi
 

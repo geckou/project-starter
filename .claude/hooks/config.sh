@@ -30,7 +30,7 @@ firestore.rules	firestore.rules が変更されました。yarn test:rules で�
 packages/shared	packages/shared が変更されました。全 workspace に影響するため yarn type-check を実行してください。
 '}
 
-# 確認事項キューの場所（CLAUDE.md「自律性の境界」）。
+# 確認事項キューの場所（.claude/rules/workflow.md「自律性の境界」）。
 # ドキュメントを Notion 等で持つ派生プロジェクトでも、キューだけはリポジトリ内に置く前提。
 # ファイルが存在しなければ関連フックは何もしない
 HOOK_QUESTIONS_FILE=${HOOK_QUESTIONS_FILE:-'.claude/docs/questions.md'}

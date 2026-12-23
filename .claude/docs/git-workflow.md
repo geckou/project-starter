@@ -86,7 +86,7 @@ git merge origin/release/1.0.0      # そのリリースに載せる場合のみ
 `git checkout -b claude/Whatever feat/existing` は通らない（`claude/` を付けるだけで
 命名・分岐元の検査を外せる、では意味がないため）。**`claude/*` を自分で切らないこと。**
 
-次の操作は禁止ではないが、実行前にユーザーへの確認を求める（CLAUDE.md「自律性の境界」で
+次の操作は禁止ではないが、実行前にユーザーへの確認を求める（`.claude/rules/workflow.md`「自律性の境界」で
 「その場で止めて聞く」に置いているもの）。
 
 - `gh pr merge` のうち、リリースの PR と、人の判断が要る・確かめられない PR のマージ
@@ -795,7 +795,7 @@ gh api repos/{owner}/{repo}/rulesets \
 `hotfix/*` の緊急セルフマージを許す場合は、取り込み後に UI で bypass 設定を調整する。
 
 ⚠️ **承認を既定で 0 件にしている理由。** 派生プロジェクトでは、`production` へのマージ（リリース）は
-人が判断する（`.claude/docs/merge-flow.md`「PR を出して、マージまで進める」）ので、**マージボタンを押す人間が既に
+人が判断する（`.claude/rules/merge-flow.md`「PR を出して、マージまで進める」）ので、**マージボタンを押す人間が既に
 ゲートになっている**。ここを 1 件以上にすると、もう 1 人の人間を要求することになり、レビュー担当が
 実質 1 人の構成では**自分の PR を自分で承認できない**（GitHub の仕様）ため、出した PR が軒並み
 マージできなくなる。
@@ -860,7 +860,7 @@ gh api repos/{owner}/{repo}/rulesets/{id} --method PUT --input -
 
 ### Free プランのプライベートリポジトリの場合
 
-マージ操作の強制はできない。branch-guard の可視化と運用規律（CLAUDE.md のマージルール）に依存することを、チームで共有しておく。
+マージ操作の強制はできない。branch-guard の可視化と運用規律（`.claude/rules/git.md` のマージルール）に依存することを、チームで共有しておく。
 
 ## CI の配布（reusable workflow）
 
@@ -1027,7 +1027,7 @@ reusable workflow の `actions/checkout` は**呼び出し元のリポジトリ*
 外れると互換性の判断が効かなくなる**。
 
 **必須チェックにはしない。** 「規約違反は警告のみでコミットをブロックしない」という方針
-（CLAUDE.md）に揃え、`.github/rulesets/production.json` の required status checks にも入れていない。
+（`.claude/rules/git.md`）に揃え、`.github/rulesets/production.json` の required status checks にも入れていない。
 ただし AI がマージするときは、赤いチェックが 1 つでも残っていればマージしない（`pre-git-guard.sh` が
 緑でないチェックのある PR のマージをブロックする）。
 
@@ -1066,12 +1066,12 @@ gh api repos/{owner}/{repo}/rulesets \
 レビューの観点と言語は `.github/copilot-instructions.md` が決める。Copilot code review が
 使えるプラン・組織設定でない場合は取り込みが失敗する（その場合は `.github/workflows/claude.yml`
 の auto-review だけで運用する。両方入れて二重にレビューさせてもよい）。auto-review だけの構成では
-Copilot のレビューが無いので、AI はマージまで進めず PR を出して止める（`.claude/docs/merge-flow.md`「止める条件」）。
+Copilot のレビューが無いので、AI はマージまで進めず PR を出して止める（`.claude/rules/merge-flow.md`「止める条件」）。
 フックもマージを止めるので、リリースを含めて人が GitHub の画面でマージする。
 
 ## PR を出してからマージまで
 
-`.claude/docs/merge-flow.md`「PR を出して、マージまで進める」の 4・5 の手順で使うコマンド。何がリリースで、どこで
+`.claude/rules/merge-flow.md`「PR を出して、マージまで進める」の 4・5 の手順で使うコマンド。何がリリースで、どこで
 止めるかは merge-flow.md が正。
 
 ### Copilot のレビューを待つ
@@ -1392,7 +1392,7 @@ Run workflow を手で叩く。
 
 ## ブランチ名とコミットメッセージの補足
 
-CLAUDE.md には規則そのものを置き、その理由と例外の扱いをここに書く。
+`.claude/rules/git.md` には規則そのものを置き、その理由と例外の扱いをここに書く。
 
 `claude/*` の扱い（ハーネスが作るブランチで自分では切らない。検査の免除範囲）は
 「作業ブランチの切り方 > 機械的な強制」を参照。

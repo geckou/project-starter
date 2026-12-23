@@ -201,14 +201,14 @@ jobs:
         if: steps.check-author.outputs.allowed == 'true'
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          # action が作るブランチの接頭辞。既定は `claude/` で、CLAUDE.md の
+          # action が作るブランチの接頭辞。既定は `claude/` で、.claude/rules/git.md の
           # 「`claude/*` は自分では切らない」と衝突する
           branch_prefix: fix/
-          # 判断の基準はこのプロンプトに書かず、CLAUDE.md を読ませて委ねる。
-          # 基準を 2 か所に置くと、CLAUDE.md を直したときにここが古くなる
+          # 判断の基準はこのプロンプトに書かず、CLAUDE.md と .claude/rules/ を読ませて委ねる。
+          # 基準を 2 か所に置くと、共通ルールを直したときにここが古くなる
           prompt: |
             Issue #${{ github.event.issue.number }} は、このテンプレートから作られた
-            派生プロジェクトから上がってきた報告です。CLAUDE.md と `.claude/docs/` を
+            派生プロジェクトから上がってきた報告です。CLAUDE.md と `.claude/rules/`・`.claude/docs/` を
             読んだうえで、次の順に進めてください。
 
             1. **実在を確認する。** 報告された挙動がこのリポジトリの現在のコードで
@@ -226,11 +226,11 @@ jobs:
 
             3. **次に当たる場合は直さず、Issue にコメントだけして終わる。**
                - 再現しない / 前提が現在のコードと合わない（何をどう確認したかを書く）
-               - CLAUDE.md「自律性の境界」の 2 段目・3 段目に当たる判断が要る
+               - `.claude/rules/workflow.md`「自律性の境界」の 2 段目・3 段目に当たる判断が要る
                - 1 つの Issue に複数の関心事が混ざっていて 1 PR に収まらない
                  （どう分割するかを書く）
 
-            推測で断定しないこと（→ CLAUDE.md「報告する事実は確認してから書く」）。
+            推測で断定しないこと（→ `.claude/rules/workflow.md`「報告する事実は確認してから書く」）。
             確認していないことは「未確認」と明示する。
-            出した PR はマージしないこと（`.claude/docs/merge-flow.md`「PR を出して、マージまで進める」の
+            出した PR はマージしないこと（`.claude/rules/merge-flow.md`「PR を出して、マージまで進める」の
             マージの段は、このジョブでは行わない）。
