@@ -11,7 +11,7 @@ input=$(cat)
 # 確かめずに通すと取り返しがつかないので、マージらしい語があればユーザーの承認を求める
 # （確かめられないものは ask。理由の文は固定なので jq を使わずに出す）
 if ! command -v jq >/dev/null 2>&1; then
-  if printf '%s' "$input" | grep -Eq 'pr([[:space:]]|\\|\\n|\\t)+merge|pulls/[^/"]*/merge|auto_merge|mergePullRequest'; then
+  if printf '%s' "$input" | grep -Eq 'pr([[:space:]]|\\|\\n|\\t|\\"|'"'"')+merge|pulls/[^/"]*/merge|auto_merge|mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|gh[[:space:]].*api.*graphql'; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"PR のマージを止めました: jq が無いため、条件（リリースでないこと・CI・Copilot のレビュー）を確かめられません。マージしてよいかはユーザーが決めます（CLAUDE.md「PR を出して、マージまで進める」）。"}}'
     exit 0
   fi
@@ -121,6 +121,31 @@ cmd=$(printf '%s' "$cmd" | awk '
     return ""
   }
 
+  # 行の中の置換（$( … ) / ` … `）だけを、1 つずつ別の行に出す。閉じが無ければ行末まで
+  function print_substs(line,   i, k, ch, depth, q) {
+    for (i = 1; i <= length(line); i++) {
+      ch = substr(line, i, 1)
+      if (ch == "`") {
+        k = index(substr(line, i + 1), "`")
+        k = k ? i + k : length(line)
+        print substr(line, i, k - i + 1)
+        i = k; continue
+      }
+      if (ch != "$" || substr(line, i + 1, 1) != "(") continue
+      depth = 0; q = ""
+      for (k = i + 1; k <= length(line); k++) {
+        ch = substr(line, k, 1)
+        if (q != "") { if (ch == q) q = ""; continue }
+        if (ch == SQ || ch == DQ) q = ch
+        else if (ch == "(") depth++
+        else if (ch == ")") { depth--; if (depth == 0) break }
+      }
+      if (k > length(line)) k = length(line)
+      print substr(line, i, k - i + 1)
+      i = k
+    }
+  }
+
   # heredoc を受け取るコマンド部分（`<<` の直前の区切りから後ろ）を返す。
   # `git commit -m x; eval "$(cat <<EOF …)"` の本文をコミットメッセージと
   # 取り違えないための絞り込み
@@ -199,8 +224,10 @@ cmd=$(printf '%s' "$cmd" | awk '
         if (msg_body) { print MSG line; continue }
         # マーカーが無クォートなら本文の $( ) / ` ` はシェルが実行する。
         # 実行される行は検査対象に残す（データとして渡る他の行は落とす）
+        # 本文のほかの部分（# やアポストロフィ）はデータなので、置換の部分だけを 1 行ずつ残す。
+        # 行ごと残すと、後段が本文の # をコメント、アポストロフィを引用の始まりと読み違える
         if (!marker_quoted && (index(line, "$(") > 0 || index(line, "`") > 0))
-          print line
+          print_substs(line)
         continue
       }
 
@@ -655,12 +682,12 @@ check_pr_merge() {
 
   [ "$_api" = 1 ] && merge_deny 'gh api でマージの API を直接叩く形は、条件を確かめられません。`gh pr merge` を使ってください。'
   [ "$_count" = 1 ] || merge_deny '1 つのコマンドで複数の PR をマージしようとしています。1 件ずつ実行してください。'
-  [ "$_unknown" = 1 ] && merge_deny 'マージのコマンドに、このフックが読めない書き方（知らないフラグ・束ねた短縮フラグ・コマンドの位置にない gh など）があります。`gh pr merge <番号> --squash --match-head-commit <SHA>` の形で単独で実行してください。'
+  [ "$_unknown" = 1 ] && merge_deny 'マージのコマンドに、このフックが読めない書き方（知らないフラグ・束ねた短縮フラグ・コマンドの位置にない gh、--input や query=@file・シェル変数で渡す GraphQL（変数は -F 名前=値 で渡し、query は単引用で書く）、末尾が変数・置換の書き込みの gh api（エンドポイントは値をそのまま書く）など）があります。`gh pr merge <番号> --squash --match-head-commit <SHA>` の形で単独で実行してください。'
   [ "$_auto" = 1 ] && merge_deny '--auto（自動マージの予約）は使わないでください。予約したあとの push までマージされ、確かめた先端と変わりうる。CI を待ってから --auto なしで実行してください。'
   [ "$_others" = 1 ] && merge_deny 'マージは他のコマンドと繋げずに単独で実行してください（同じコマンドの中で push などをすると、確かめた PR とマージする PR がずれる。$(…) の置換も別のコマンドとして数えるので、SHA は値をそのまま書く）。'
   [ "$_admin" = 1 ] && merge_deny '--admin はブランチ保護（必須チェック・承認）を迂回します。'
   [ "$_delete" = 1 ] && merge_deny '--delete-branch はブランチの削除を伴います（ブランチの削除はユーザーに確認する操作）。外して実行してください。'
-  [ "$_env" = 1 ] && merge_deny '前置きの VAR=値 / env は gh の向き先を変えうるため、どの PR か確かめられません。外して実行してください。'
+  [ "$_env" = 1 ] && merge_deny '前置きの VAR=値 / env / sudo は gh の向き先（認証・設定）を変えうるため、どの PR か確かめられません。外して実行してください。'
   # 環境変数で gh / git の向き先を変えると、調べた PR とマージする PR がずれる
   printf '%s\n' "$cmd" | grep -Eq '(GH_REPO|GH_HOST|GH_ENTERPRISE_TOKEN|GIT_DIR|GIT_WORK_TREE)' &&
     merge_deny 'GH_REPO / GH_HOST / GIT_DIR などで向き先を変えたマージは、どの PR か確かめられません。'
@@ -939,7 +966,7 @@ check_pr_merge() {
 # 別々のトークンとして読まれ、コマンド例を書いただけで止まる
 merge_info_failed=0
 merge_info=$(printf '%s\n' "$cmd" | awk '
-  BEGIN { SQ = sprintf("%c", 39); DQ = sprintf("%c", 34); BS = sprintf("%c", 92); EOC = sprintf("%c", 3); MSG = sprintf("%c", 2) }
+  BEGIN { SQ = sprintf("%c", 39); DQ = sprintf("%c", 34); BS = sprintf("%c", 92); EOC = sprintf("%c", 3); MSG = sprintf("%c", 2); SUB = sprintf("%c", 4) }
 
   { all = all $0 "\n" }
 
@@ -948,11 +975,36 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
     token = ""
     quote = ""
     has_token = 0
+    # 置換（$(…) / `…`）は、引用の外でも二重引用の中でも、語の中に文字のまま残す（後ろの引数が
+    # 同じコマンドの語として続くように）。中身は all の末尾に別の行として足し、あとで別の
+    # コマンド（セグメント）として同じように読む。
+    # tvar[k] は k 番目の語に、シェルが展開するもの（$X / ${X} / 置換）があったこと
+    cur_var = 0; nsub = 0; olen = length(all)
 
     # トークン列を作る。セグメントの切れ目は制御文字 \001 で表す
     for (i = 1; i <= length(all); i++) {
       c = substr(all, i, 1)
 
+      # 足した中身の始まりの印。前の語を確定し、引用の外から読み直す
+      if (c == SUB) {
+        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; token = ""; has_token = 0 }
+        tokens[++n] = "\001"; quote = ""; continue
+      }
+      if ((quote == DQ || quote == "") && ((c == "$" && substr(all, i + 1, 1) == "(") || c == "`")) {
+        # 置換が多すぎる（入れ子を重ねた）入力は読み切れない。awk を失敗させて承認を求める
+        if (++nsub > 500 || length(all) > 4 * olen + 4096) exit 3
+        j = (c == "`") ? tick_close(all, i) : paren_close(all, i + 1)
+        if (j > 0) {
+          token = token substr(all, i, j - i + 1)
+          all = all SUB substr(all, (c == "`") ? i + 1 : i + 2, j - i - ((c == "`") ? 1 : 2)) "\n"
+          has_token = 1; cur_var = 1; i = j; continue
+        }
+        # 閉じが見つからない（引用しない heredoc の本文のアポストロフィなどで数え違えた）ときは、置換として
+        # 切り出さず、前の読み方に戻す（二重引用の中ではただの文字。引用の外では下へ進み、( で区切る）
+        if (quote == DQ) { token = token c; has_token = 1; continue }
+      }
+      # 二重引用の中と引用の外の $ は、シェルが展開する（単引用の中の $ は展開しない）
+      if ((quote == DQ || quote == "") && c == "$") cur_var = 1
       if (quote != "") {
         if (c == BS && quote == DQ) { token = token substr(all, i + 1, 1); i++; continue }
         if (c == quote) { quote = "" ; continue }
@@ -969,7 +1021,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       }
 
       # 前段がコミットメッセージの本文の行頭に付けた印。本文はデータなので行末まで飛ばす
-      if (c == MSG && (i == 1 || substr(all, i - 1, 1) == "\n")) {
+      if (c == MSG && (i == 1 || substr(all, i - 1, 1) == "\n" || substr(all, i - 1, 1) == SUB)) {
         while (i + 1 <= length(all) && substr(all, i + 1, 1) != "\n") i++
         continue
       }
@@ -979,7 +1031,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       if (c == BS) { token = token substr(all, i + 1, 1); i++; has_token = 1; continue }
 
       if (c == " " || c == "\t") {
-        if (has_token) { tokens[++n] = token; token = ""; has_token = 0 }
+        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; token = ""; has_token = 0 }
         continue
       }
 
@@ -990,7 +1042,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       }
 
       if (c == "\n" || c == ";" || c == "&" || c == "|" || c == "(" || c == ")") {
-        if (has_token) { tokens[++n] = token; token = ""; has_token = 0 }
+        if (has_token) { tokens[++n] = token; tvar[n] = cur_var; cur_var = 0; token = ""; has_token = 0 }
         tokens[++n] = "\001"
         continue
       }
@@ -998,7 +1050,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       token = token c
       has_token = 1
     }
-    if (has_token) tokens[++n] = token
+    if (has_token) { tokens[++n] = token; tvar[n] = cur_var }
 
     # セグメントごとに、コマンドの位置のトークンが gh かを見る。
     # 出すのは 1 行目に該当した数、続けて最初のものの --repo・PR の指定・--admin・
@@ -1064,14 +1116,56 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
     return 0
   }
 
+  # all の from にある ( と対になる ) の位置。引用とエスケープの中の括弧は数えない。
+  # 閉じが無ければ末尾を返す
+  function paren_close(str, from,   k, ch, depth, q) {
+    depth = 0; q = ""
+    for (k = from; k <= length(str); k++) {
+      ch = substr(str, k, 1)
+      # コミットメッセージの本文の行（行頭に MSG の印）はデータなので、引用も括弧も数えない
+      if (ch == MSG && substr(str, k - 1, 1) == "\n") {
+        while (k + 1 <= length(str) && substr(str, k + 1, 1) != "\n") k++
+        continue
+      }
+      if (q != "") {
+        if (ch == BS && q == DQ) k++
+        else if (ch == q) q = ""
+        continue
+      }
+      if (ch == SQ || ch == DQ) q = ch
+      else if (ch == BS) k++
+      else if (ch == "(") depth++
+      else if (ch == ")") { depth--; if (depth == 0) return k }
+      # 語の先頭の # から行末まではコメント
+      else if (ch == "#" && (k == from || substr(str, k - 1, 1) ~ /[ \t\n;&|(]/)) {
+        while (k + 1 <= length(str) && substr(str, k + 1, 1) != "\n") k++
+      }
+    }
+    return 0
+  }
+
+  # all の from にあるバッククォートと対になるバッククォートの位置（無ければ末尾）
+  function tick_close(str, from,   k, ch) {
+    for (k = from + 1; k <= length(str); k++) {
+      ch = substr(str, k, 1)
+      if (ch == MSG && substr(str, k - 1, 1) == "\n") {
+        while (k + 1 <= length(str) && substr(str, k + 1, 1) != "\n") k++
+        continue
+      }
+      if (ch == BS) { k++; continue }
+      if (ch == "`") return k
+    }
+    return 0
+  }
+
   # gh api でマージの API を叩く形（REST の PUT …/pulls/<番号>/merge、GraphQL の
-  # mergePullRequest / enablePullRequestAutoMerge）
+  # mergePullRequest / enablePullRequestAutoMerge / マージキューの enqueuePullRequest）
   # REST は書き込み（-X / --method が GET 以外、または -f / -F / --input でフィールドを渡して
   # gh が POST にするとき）だけを数え、マージ済みかを見る GET は通す
   # 見るのはエンドポイント（api の後ろの最初の位置引数）と、GraphQL のときの各語。返信の本文
   # （REST の -f body=…）にこれらの語があってもマージではない
-  function api_merge(from, to,   k, hit, method, fields, endpoint, t) {
-    hit = 0; method = ""; fields = 0; endpoint = ""
+  function api_merge(from, to,   k, hit, method, fields, endpoint, t, xvar) {
+    hit = 0; method = ""; fields = 0; endpoint = ""; xvar = 0
     # api の語の位置から読む（呼び出し側によって from は gh のこともある）
     while (from <= to && tokens[from] != "api") from++
     for (k = from + 1; k <= to; k++) {
@@ -1081,24 +1175,55 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
           t == "-q" || t == "--jq" || t == "-t" || t == "--template" || t == "--hostname" ||
           t == "-p" || t == "--preview" || t == "--cache") {
         if ((t == "-f" || t == "-F" || t == "--field" || t == "--raw-field") &&
-            tokens[k + 1] ~ /^query=/ && tokens[k + 1] ~ /(mergePullRequest|enablePullRequestAutoMerge)/) return 1
+            tokens[k + 1] ~ /^query=/ && tokens[k + 1] ~ /(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)/) return 1
         k++; continue
       }
       if (substr(t, 1, 1) == "-") continue
-      if (endpoint == "") endpoint = t
+      # リダイレクト（2>err、> out）は引数ではない。対象が別の語なら一緒に飛ばす
+      if (t ~ /^[0-9]*(>|<|&>)/) { if (t ~ /^[0-9]*(>>?|<|&>)$/) k++; continue }
+      if (endpoint == "") { endpoint = t; continue }
+      # 2 つ目からの位置引数。展開（$X / $(…)）は語分割で -X PUT などになりうるし、
+      # エンドポイントが展開のときは、こちらがマージの API でありうる
+      if (tvar[k]) xvar = 1
+      if (t ~ /pulls\/[^\/]+\/(merge|ccr\/auto_merge)/) return 2
     }
+    # gh は /graphql や graphql/ も GraphQL の API へ送るので、前後の / を外して比べる
+    sub(/^https?:\/\/[^\/]+\/(api\/(v3\/)?)?/, "", endpoint)
+    sub(/[?#].*/, "", endpoint)
+    sub(/^\/+/, "", endpoint); sub(/\/+$/, "", endpoint)
+    # 前が変数の "$API/graphql" も GraphQL の API とみなす
+    if (endpoint ~ /(^|\/)graphql$/) endpoint = "graphql"
     if (endpoint ~ /pulls\/[^\/]+\/(merge|ccr\/auto_merge)([?\/]|$)/) hit = 1
     # GraphQL は query の渡し方（-f query=… / -fquery=… / --raw-field=query=… / --input）を問わず、
     # どこかの語にマージの mutation があればマージとみなす
-    if (endpoint == "graphql")
+    if (endpoint == "graphql") {
       for (k = from; k <= to; k++)
-        if (tokens[k] ~ /(mergePullRequest|enablePullRequestAutoMerge)/) return 1
+        if (tokens[k] ~ /(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)/) return 1
+      # 本文をファイルや標準入力から渡す形（--input / -F query=@file）は、中身がフックから
+      # 読めない。マージの mutation かもしれないので、読めない書き方として止める（2）
+      for (k = from + 1; k <= to; k++)
+        if (tokens[k] == "--input" || tokens[k] ~ /^--input=/ || tokens[k] ~ /^(-F|--field)?(=)?query=@/ ||
+            ((tokens[k] == "-F" || tokens[k] == "--field") && tokens[k + 1] ~ /^query=@/)) return 2
+      # query の値が変数や置換（query="$Q" / query="$(cat m.graphql)"）だと、中身が読めない。
+      # 引用を外したあとの語なので、{ を含まない値と、置換を含む値を読めないものとする
+      for (k = from + 1; k <= to; k++) {
+        t = tokens[k]
+        if (t !~ /^(-f|-F|--field|--raw-field)?=?query=/) continue
+        sub(/^(-f|-F|--field|--raw-field)?=?query=/, "", t)
+        if (t !~ /\{/ || t ~ /\$\(|`/ || tvar[k]) return 2
+      }
+    }
     for (k = from; k <= to; k++) {
       if (tokens[k] == "-X" || tokens[k] == "--method") method = toupper(tokens[k + 1])
       else if (tokens[k] ~ /^(-X|--method=)/) { method = toupper(tokens[k]); sub(/^(-X|--METHOD=)/, "", method) }
       if (tokens[k] ~ /^(-f|-F|--field|--raw-field|--input)/) fields = 1
     }
+    # 書き込みのエンドポイントの最後が変数・置換（"$EP" / "$PR_URL/$X"）だと、マージの API かが読めない
+    # 変数は / を含む値（repos/o/r/pulls/12 など）にも広がるので、末尾の区切りが変数・置換（の閉じ）か merge なら読めない
+    if (!hit && endpoint ~ /[$`]/ && ((method != "" && method != "GET") || (method == "" && fields)) &&
+        endpoint ~ /(^|\/)([^\/]*[$`)}][^\/]*|merge|auto_merge)$/) return 2
     if (!hit) return 0
+    if (xvar) return 2
     if (method == "GET" && !fields) return 0
     if (method == "" && !fields) return 0
     return 1
@@ -1108,6 +1233,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
   # 各フラグの有無を g_* に入れる。読めない書き方は g_unknown（確かめられない）にする
   function segment(from, to,   i, k, t, positional, seen) {
     i = from
+
 
     # 先頭の VAR=値 と、実行を包むだけの語・予約語を読み飛ばす。VAR=値 と env は gh の
     # 向き先（GH_REPO / GH_HOST / GIT_DIR）を変えうるので、印を付けておく
@@ -1120,7 +1246,16 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
         while (i <= to && substr(tokens[i], 1, 1) == "-") { if (tokens[i] == "-u") i++; i++ }
         continue
       }
-      if (t == "command" || t == "nohup" || t == "sudo" || t == "time" || t == "exec" ||
+      # sudo / doas は別のユーザー（別の gh の認証・設定）として走らせうるので、env と同じく印を付ける
+      if (t == "sudo" || t == "doas") {
+        g_env = 1; i++
+        while (i <= to && substr(tokens[i], 1, 1) == "-") {
+          if (tokens[i] ~ /^-[ugpCDhrt]$/ || tokens[i] ~ /^--(user|group|prompt|chdir|host|role|type)$/) i++
+          i++
+        }
+        continue
+      }
+      if (t == "command" || t == "nohup" || t == "time" || t == "exec" ||
           t == "if" || t == "then" || t == "else" || t == "elif" || t == "do" ||
           t == "while" || t == "until" || t == "!" || t == "{") { i++; continue }
       break
@@ -1136,8 +1271,11 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       }
       # コマンド名が置換（$(echo gh) / `echo gh`）で、merge の語を含む形も読み切れない。
       # $( … ) は括弧で区切られるので、置換の後ろは「pr merge …」で始まるセグメントになる
-      if (i <= to && (tokens[i] ~ /^[$`]/ || (tokens[i] == "pr" && tokens[i + 1] == "merge"))) {
+      if (i <= to && (tokens[i] ~ /^[$`]/ || tvar[i] || (tokens[i] == "pr" && tokens[i + 1] == "merge"))) {
         for (k = i; k <= to; k++) if (tokens[k] == "merge") { g_unknown = 1; return 1 }
+        # $GH api … / "$(which gh)" api … のマージの API も同じく読み切れない
+        for (k = i + 1; k <= to; k++)
+          if (tokens[k] == "api") { if (api_merge(k, to)) { g_unknown = 1; return 1 } break }
       }
       return 0
     }
@@ -1158,12 +1296,16 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       }
 
       positional[++seen] = t
+      # サブコマンドの位置が展開（gh pr $(echo merge) / gh "$P" merge）だと、何をするか読めない
+      if (tvar[i] && (seen == 1 || positional[1] == "pr")) { g_unknown = 1; return 1 }
       if (seen >= 2) break
       i++
     }
 
     if (positional[1] == "api") {
-      if (api_merge(from, to)) { g_api = 1; return 1 }
+      k = api_merge(from, to)
+      if (k == 2) { g_unknown = 1; return 1 }
+      if (k) { g_api = 1; return 1 }
       return 0
     }
 
@@ -1191,8 +1333,9 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
       if (substr(t, 1, 1) == "#") break
       if (t == "--admin") { g_admin = 1; i++; continue }
       if (t == "-d" || t == "--delete-branch") { g_del = 1; i++; continue }
-      if (t == "--match-head-commit") { g_match = tokens[i + 1]; i += 2; continue }
-      if (t ~ /^--match-head-commit=/) { g_match = substr(t, 21); i++; continue }
+      # 2 回書くと、あとの値だけが確かめられる（前の値の置換が見えない）ので読めないものとする
+      if (t == "--match-head-commit") { if (g_match != "") g_unknown = 1; g_match = tokens[i + 1]; i += 2; continue }
+      if (t ~ /^--match-head-commit=/) { if (g_match != "") g_unknown = 1; g_match = substr(t, 21); i++; continue }
       if (t == "-R" || t == "--repo") { g_repo = tokens[i + 1]; i += 2; continue }
       if (t ~ /^--repo=/) { g_repo = substr(t, 8); i++; continue }
       # コミットの件名・本文を上書きするフラグ（squash コミットの文面が PR と変わる）
@@ -1211,7 +1354,7 @@ merge_info=$(printf '%s\n' "$cmd" | awk '
 ') || merge_info_failed=1
 
 # 検出の awk 自体が失敗したら、マージかどうかも分からない（素通しにしない）
-[ "$merge_info_failed" = 1 ] && printf '%s' "$cmd" | grep -q 'gh' &&
+[ "$merge_info_failed" = 1 ] && printf '%s' "$cmd" | tr -d "\\\\\"'" | grep -q 'gh' &&
   merge_ask 'コマンドを読み取れませんでした（検出の awk が失敗）。'
 [ -n "$merge_info" ] && check_pr_merge "$merge_info"
 

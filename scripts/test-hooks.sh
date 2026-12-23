@@ -2456,10 +2456,199 @@ run_merge 2 '-f でフィールドを渡すマージの API は止める（Claud
 expect 'gh api' 'POST になる形を止める'
 merge_reset
 run_merge 2 '--match-head-commit の値が置換なら止める（Claude が直せるので deny）' 'gh pr merge 42 --match-head-commit "$(gh pr view 42 --json headRefOid -q .headRefOid)"'
-expect '置換ではなく' '置換であることを伝える'
+expect '値をそのまま' '置換であることを伝える'
 merge_reset
 run_merge 2 'gh api graphql の mergePullRequest も止める（Claude が直せるので deny）' "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'"
 expect 'gh api' 'GraphQL のマージも伝える'
+merge_reset
+run_merge 2 'gh api graphql の --input は中身が読めないので止める（deny）' 'gh api graphql --input mutation.json'
+expect '読めない書き方' 'ファイルから渡す GraphQL を通さない'
+merge_reset
+run_merge 2 'gh api graphql の -F query=@file も止める（deny）' 'gh api graphql -F query=@mutation.graphql'
+expect '読めない書き方' '@file の query を通さない'
+merge_reset
+run_merge 2 '値一体型の --field=query=@file も止める（deny）' 'gh api graphql --field=query=@mutation.graphql'
+merge_reset
+run_merge 0 'マージ以外の GraphQL（-f query=…）は通す' "gh api graphql -f query='query { viewer { login } }'"
+merge_reset
+run_merge 2 'sudo 越しのマージは止める（deny）' "sudo gh pr merge 42 $M"
+expect 'sudo' 'sudo を外すよう伝える'
+merge_reset
+run_merge 2 'sudo -u 越しのマージも止める（deny）' "sudo -u someone gh pr merge 42 $M"
+merge_reset
+run_merge 2 '二重引用の値の中の置換にあるマージも止める（deny）' "gh pr merge 42 $M --author-email \"\$(gh pr merge 43 --admin)\""
+expect '複数の PR' '値の中の置換のマージも数える'
+merge_reset
+run_merge 2 '値の中のバッククォートも止める（deny）' "gh pr merge 42 $M --author-email \"\`gh pr merge 43 --admin\`\""
+merge_reset
+run_merge 2 '--disable-auto があっても値の置換は止める（deny）' 'gh pr merge 42 --disable-auto --author-email "$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 2 '-h があっても置換は止める（deny）' 'gh pr merge -h "$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 0 '--disable-auto だけなら通す' 'gh pr merge 42 --disable-auto'
+merge_reset
+run_merge 2 '--match-head-commit を 2 回書く形は止める（deny）' "gh pr merge 42 --squash --match-head-commit \"\$(gh pr merge 43 --admin)\" --match-head-commit $HEAD_SHA"
+merge_reset
+run_merge 2 '--match-head-commit を = で 2 回書く形も止める（deny）' "gh pr merge 42 --squash --match-head-commit=$HEAD_SHA --match-head-commit=$HEAD_SHA"
+merge_reset
+run_merge 2 'GraphQL の query が変数なら止める（deny）' 'gh api graphql -f query="$Q"'
+merge_reset
+run_merge 2 'GraphQL の query が置換なら止める（deny）' 'gh api graphql -F query="$(cat m.graphql)"'
+merge_reset
+run_merge 2 '/graphql への --input も止める（deny）' 'gh api /graphql --input m.json'
+merge_reset
+run_merge 2 'graphql/ への --input も止める（deny）' 'gh api graphql/ --input m.json'
+merge_reset
+run_merge 0 '変数を使うマージ以外の GraphQL は通す' "gh api graphql -F owner=geckou -f query='query(\$owner: String!) { repositoryOwner(login: \$owner) { login } }'"
+merge_reset
+run_merge 2 '代入の値の置換の中のマージも止める（deny）' 'out="$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 2 'echo の引数の置換の中のマージも止める（deny）' 'echo "$(gh pr merge 43 --admin)"'
+merge_reset
+run_merge 2 '二重引用の中のバッククォートのマージも止める（deny）' 'echo "`gh pr merge 43 --admin`"'
+merge_reset
+run_merge 2 'gh のグローバルフラグの値の置換も止める（deny）' "gh -R \"\$(gh pr merge 43 --admin)\" pr merge 42 $M"
+merge_reset
+run_merge 0 'gh を含まない置換は止めない' 'echo "$(git merge-base HEAD origin/production)"'
+merge_reset
+run_merge 0 '置換の中の gh pr view で mergeable を読むのは通す' 'sha="$(gh pr view 42 --json headRefOid,mergeable -q .headRefOid)"'
+merge_reset
+run_merge 0 '置換の中で merged を読むのは通す' '[ "$(gh api repos/geckou/x/pulls/42 --jq .merged)" = true ]'
+merge_reset
+run_merge 0 'gh pr list --state merged の置換は通す' 'echo "$(gh pr list --state merged)"'
+merge_reset
+run_merge 2 '二重引用の置換の中の GraphQL の --input も止める（deny）' 'out="$(gh api graphql --input m.json)"'
+merge_reset
+run_merge 2 '二重引用の置換の中で語を引用で割ったマージも止める（deny）' "echo \"\$(g''h pr merge 43 --admin)\""
+merge_reset
+run_merge 2 '完全な URL の GraphQL への --input も止める（deny）' 'gh api https://api.github.com/graphql --input m.json'
+merge_reset
+run_merge 2 'GHE の URL の GraphQL も止める（deny）' 'gh api https://ghe.example.com/api/graphql -F query=@m.graphql'
+merge_reset
+run_merge 2 'query の中のシェル変数も止める（deny）' 'gh api graphql -f query="mutation { $OP }"'
+expect '-F 名前=値' '変数の渡し方を伝える'
+merge_reset
+run_merge 0 '単引用の query の GraphQL の変数は通す' "gh api graphql -F id=x -f query='mutation(\$id: ID!) { resolveReviewThread(input: {threadId: \$id}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '書き込みのエンドポイントが変数なら止める（deny）' 'gh api -X PUT "$EP"'
+merge_reset
+run_merge 2 '書き込みのエンドポイントの最後が置換なら止める（deny）' 'gh api -X PUT "repos/geckou/x/pulls/42/$(echo merge)"'
+merge_reset
+run_merge 0 '変数を含むが最後が言葉のエンドポイントへの返信は通す' 'gh api "repos/geckou/x/pulls/$N/comments/1/replies" -f body=ok'
+merge_reset
+run_merge 0 '変数のエンドポイントの GET は通す' 'gh api "$EP"'
+merge_reset
+run_merge 2 '二重引用の置換で書いた gh のマージも止める（deny）' "\"\$(which gh)\" pr merge 42 $M"
+merge_reset
+run_merge 2 '二重引用のバッククォートで書いた gh のマージも止める（deny）' "\"\`which gh\`\" pr merge 42 $M"
+merge_reset
+run_merge 2 '変数の後ろに /merge を書いた書き込みも止める（deny）' 'gh api -X PUT "$P/merge" -f merge_method=squash'
+merge_reset
+run_merge 2 '引用を閉じてから /merge を書いた形も止める（deny）' 'gh api -X PUT "$P"/merge'
+merge_reset
+run_merge 0 '変数を含む読み取り（-X GET と -F）は通す' 'gh api -X GET "repos/geckou/x/pulls/$N" -F per_page=100'
+merge_reset
+run_merge 2 'query の { の後ろの置換も止める（deny）' 'gh api graphql -f query="mutation { merge$(echo PullRequest)(input:{pullRequestId:\"X\"}) { clientMutationId } }"'
+merge_reset
+run_merge 2 '引用の外の変数を挟んだ query も止める（deny）' "gh api graphql -f query='mutation { merge'\$M'(input:{pullRequestId:\"X\"}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '変数で書いた gh からのマージの API も止める（deny）' '$GH api -X PUT repos/geckou/x/pulls/1/merge'
+merge_reset
+run_merge 2 '変数で書いた gh からの GraphQL のマージも止める（deny）' "\$GH api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:\"X\"}) { clientMutationId } }'"
+merge_reset
+run_merge 2 'クエリ文字列付きの graphql への --input も止める（deny）' "gh api 'graphql?x=1' --input m.json"
+merge_reset
+run_merge 0 'コミットの本文の heredoc の置換は通す' "git commit -m \"\$(cat <<'MSGEOF'
+fix: gh pr merge の検査を直す
+MSGEOF
+)\""
+merge_reset
+run_merge 2 '置換の後ろに単引用の mergePullRequest がある GraphQL も止める（deny）' "gh api graphql -F prId=\"\$(gh pr view 42 --json id -q .id)\" -f query='mutation(\$prId: ID!) { mergePullRequest(input: {pullRequestId: \$prId}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '引用しない置換の後ろの mergePullRequest も止める（deny）' "gh api graphql -F prId=\$(gh pr view 42 --json id -q .id) -f query='mutation(\$prId: ID!) { mergePullRequest(input: {pullRequestId: \$prId}) { clientMutationId } }'"
+merge_reset
+run_merge 2 '置換の後ろに -X PUT と /merge がある形も止める（deny）' 'gh api -f sha="$(git rev-parse HEAD)" -X PUT repos/geckou/x/pulls/42/merge'
+merge_reset
+run_merge 2 'バッククォートの後ろに -X PUT がある形も止める（deny）' 'gh api -f sha=`git rev-parse HEAD` -X PUT repos/geckou/x/pulls/42/merge'
+merge_reset
+run_merge 2 'エンドポイントの置換の後ろに -X PUT がある形も止める（deny）' 'gh api "repos/geckou/x/pulls/$(gh pr view --json number -q .number)/merge" -X PUT -f merge_method=squash'
+merge_reset
+run_merge 2 '置換の値の後ろの --input も止める（deny）' 'gh api graphql -f x="$(date)" --input m.json'
+merge_reset
+run_merge 2 '前が変数の graphql への --input も止める（deny）' 'gh api "$API/graphql" --input m.json'
+merge_reset
+run_merge 0 '置換を本文に使う返信は通す' 'gh api repos/geckou/x/pulls/42/comments/1/replies -f body="$(cat note.md)"'
+merge_reset
+run_merge 0 'PR の本文の heredoc にマージのコマンドを書いても通す' "gh pr create --title 'feat: x' --body \"\$(cat <<'MSGEOF'
+gh pr merge 42 --admin
+MSGEOF
+)\""
+merge_reset
+run_merge 0 'コミットの本文のバッククォートの gh pr merge は通す' "git commit -m \"\$(cat <<'MSGEOF'
+fix(hooks): don't let \`gh pr merge\` through
+MSGEOF
+)\""
+merge_reset
+run_merge 0 'コミットの本文の閉じだけの括弧とバッククォートも通す' "git commit -m \"\$(cat <<'MSGEOF'
+docs: merge rules
+
+1) CI green
+2) run \`gh pr merge <n> --squash\`
+MSGEOF
+)\""
+merge_reset
+run_merge 2 'コマンド名の途中の置換のマージも止める（deny）' "g\$(echo h) pr merge 12 $M"
+merge_reset
+run_merge 2 '置換で書いた書き込みのエンドポイントも止める（deny）' 'gh api -X PUT "$(echo repos/o/r/pulls/12/merge)"'
+merge_reset
+run_merge 2 '既定値の展開で書いた書き込みのエンドポイントも止める（deny）' 'gh api -X PUT "${EP:-repos/o/r/pulls/12/merge}"'
+merge_reset
+run_merge 0 '置換を重ねすぎた入力は読み切れないので承認を求める（ask）' "echo $(printf '$(%.0s' $(seq 600)) gh pr merge 1"
+expect '読み取れませんでした' '読めなかったことを伝える'
+merge_reset
+run_merge 2 '引用しない heredoc の本文で閉じを見失っても、繋げたマージは止める（deny）' "gh pr comment 12 --body \"\$(cat <<EOF
+CI passed on \$(git rev-parse --short HEAD). Let's merge.
+EOF
+)\" && gh pr merge 12 $M"
+merge_reset
+run_merge 2 '置換の中のコメントの it'"'"'s で閉じを見失わない（deny）' "echo \"\$(foo # it's
+)\"; gh pr merge 12 $M"
+merge_reset
+run_merge 0 '途中が \${…} の返信は通す' 'gh api repos/{owner}/{repo}/pulls/${PR}/comments/${CID}/replies -f body="Fixed"'
+merge_reset
+run_merge 0 '途中が置換の再レビュー依頼は通す' 'gh api repos/o/r/pulls/$(gh pr view --json number -q .number)/requested_reviewers -f "reviewers[]=copilot-pull-request-reviewer[bot]"'
+merge_reset
+run_merge 2 '# のフラグメント付きのマージの API も止める（deny）' 'gh api -X PUT repos/geckou/x/pulls/12/merge#x'
+merge_reset
+run_merge 2 'マージキューへの enqueuePullRequest も止める（deny）' "gh api graphql -f query='mutation { enqueuePullRequest(input:{pullRequestId:\"X\"}) { clientMutationId } }'"
+merge_reset
+run_merge 2 'サブコマンドの位置の置換のマージも止める（deny）' "gh pr \$(echo merge) 12 $M"
+merge_reset
+run_merge 2 'サブコマンドの位置の変数も止める（deny）' "gh \"\$P\" merge 12 $M"
+merge_reset
+run_merge 2 'api の位置の置換も止める（deny）' 'gh "$(echo api)" -X PUT repos/o/r/pulls/12/merge'
+merge_reset
+run_merge 2 'マージの API の後ろの変数（-X PUT になりうる）も止める（deny）' 'gh api repos/o/r/pulls/12/merge $X'
+merge_reset
+run_merge 2 '置換のエンドポイントの後ろのマージの API も止める（deny）' 'gh api $(echo -X PUT) repos/o/r/pulls/12/merge'
+merge_reset
+run_merge 0 'マージ済みかを見る GET は通す' 'gh api repos/o/r/pulls/12/merge'
+merge_reset
+run_merge 2 '引用しない heredoc の # で始まる行の置換も読む（deny）' "gh pr create --title t --body \"\$(cat <<EOF
+## Summary \$(gh pr merge 12 $M)
+EOF
+)\""
+merge_reset
+run_merge 2 ';# のコメントの ) で早く閉じない（deny）' "x=\"\$(echo a;# )
+gh pr merge 12
+)\""
+merge_reset
+run_merge 2 '引用しない heredoc の本文の # it'"'"'s で後ろのマージを見失わない（deny）' "cat <<EOF > /tmp/x
+built \$(date) # it's fine
+EOF
+gh pr merge 1 --squash"
+merge_reset
+run_merge 0 'リダイレクト付きのマージ済みかの GET は通す' 'gh api "repos/o/r/pulls/$N/merge" 2>"$TMP/err" && echo merged'
 merge_reset
 run_merge 2 'コマンド名が置換のマージは止める（Claude が直せるので deny）' "\$(echo gh) pr merge 42 $M"
 expect '読めない書き方' '置換のコマンド名を通さない'
@@ -2639,6 +2828,14 @@ nojq_run() {
 nojq_run 0 '{"tool_input":{"command":"gh pr merge 42 --squash"}}' 'jq が無くてもマージは止める（ask）'
 expect 'jq が無いため' '理由を伝える'
 expect '"permissionDecision":"ask"' '承認を求める'
+nojq_run 0 '{"tool_input":{"command":"gh api graphql -f query=\\"mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }\\""}}' 'jq が無くても、自動マージの予約は止める（ask）'
+expect '"permissionDecision":"ask"' '自動マージの予約にも承認を求める'
+nojq_run 0 '{"tool_input":{"command":"gh api graphql --input m.json"}}' 'jq が無いと、中身の読めない GraphQL も止める（ask）'
+expect '"permissionDecision":"ask"' 'GraphQL に承認を求める'
+nojq_run 0 '{"tool_input":{"command":"gh pr \\"merge\\" 42"}}' 'jq が無くても、引用した merge は止める（ask）'
+expect '"permissionDecision":"ask"' '引用した merge にも承認を求める'
+nojq_run 0 '{"tool_input":{"command":"ls apps/api/src/graphql"}}' 'jq が無くても、gh api 以外の graphql の語では止めない'
+refute 'permissionDecision' '承認を求めない'
 nojq_run 0 '{"tool_input":{"command":"git status"}}' 'jq が無いとマージ以外は何もしない'
 refute 'permissionDecision' '承認を求めない'
 nojq_run 0 '{"tool_input":{"command":"git checkout -b feat/merge-gate"}}' 'jq が無くても、ブランチ名の merge では止めない'
