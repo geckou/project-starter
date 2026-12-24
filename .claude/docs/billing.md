@@ -91,14 +91,15 @@ firebase functions:secrets:set STRIPE_WEBHOOK_SECRET_STAGING
 > ⚠️ **billing 層を使うなら、上の表の 9 つを全部作る。** `defineSecret()` で宣言した秘密は
 > デプロイ時に Secret Manager 側で解決され、**存在しないと非対話デプロイ（CI）は
 > その場で落ちる**（firebase-tools の `ensureSecret`）。Stripe だけ / IAP だけの構成でも、
-> 使わない側は**ダミー値で作っておく**（値が空文字なら配線は無効のまま動く）。
+> 使わない側は**空白 1 文字のダミー値で作っておく**（前後の空白は落として読むので、配線は無効のまま動く。
+> Secret Manager は空の値を受け付けない — `printf ''` は `400 Secret Payload cannot be empty` で落ちる）。
 > **`--only` で配る関数を絞っても、コード全体で宣言した秘密が全部解決される**（firebase-tools の
 > `resolveParams` は `build.params` 全体を見る）。production だけを配る場合でも `_DEVELOP` /
 > `_STAGING` の秘密が無ければ落ちるので、課金を試さない環境の分もダミーで作る。
 >
 > ```bash
 > for name in STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET REVENUECAT_WEBHOOK_AUTH; do
->   printf '' | firebase functions:secrets:set "${name}_DEVELOP" --data-file -
+>   printf ' ' | firebase functions:secrets:set "${name}_DEVELOP" --data-file -
 > done
 > ```
 >
@@ -110,7 +111,7 @@ firebase functions:secrets:set STRIPE_WEBHOOK_SECRET_STAGING
 > `staging-api` が本番の秘密を読んだまま動く。
 >
 > ```bash
-> printf '' | firebase functions:secrets:set REVENUECAT_WEBHOOK_AUTH --data-file -
+> printf ' ' | firebase functions:secrets:set REVENUECAT_WEBHOOK_AUTH --data-file -
 > ```
 >
 > 「使う側の秘密だけ宣言する」形にすればダミーは要らないが、どのプロバイダを使うかを
