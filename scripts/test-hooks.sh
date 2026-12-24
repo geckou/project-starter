@@ -1727,6 +1727,11 @@ cat > "$Q_ISSUE_BIN/gh" <<'FAKEGH'
 # gh api [--hostname <ホスト>] repos/<owner>/<repo>/issues?... --jq <filter> の代役。
 # 呼ばれた引数を FAKE_Q_LOG に残し、--jq はフックの代わりにここで適用する
 printf '%s\n' "$*" >> "$FAKE_Q_LOG"
+# フックは GH_HOST / GH_REPO を外して呼ぶ。残っていれば gh が別のホスト・リポジトリを見に行くので失敗で返す
+if [ -n "${GH_HOST+x}" ] || [ -n "${GH_REPO+x}" ]; then
+  echo "fake gh: GH_HOST / GH_REPO が残っています（GH_HOST=${GH_HOST-} GH_REPO=${GH_REPO-}）" >&2
+  exit 1
+fi
 [ -n "$FAKE_Q_FAIL" ] && { echo 'HTTP 401: Bad credentials (https://api.github.com/)' >&2; exit 1; }
 # 本物の gh api は HTTP エラーのとき、エラーの JSON を標準出力にも出して失敗する
 [ -n "$FAKE_Q_FAIL_STDOUT" ] && { echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
@@ -1762,14 +1767,18 @@ issue_json() {
 }
 
 # run_qissue <説明> [フック本体のパス] [PATH]
-# 標準出力を LAST_OUT、標準エラーを Q_ERR に入れる。フックは常に exit 0 で終わること
+# 標準出力を LAST_OUT、標準エラーを Q_ERR に入れる。フックは常に exit 0 で終わること。
+# 既定では GH_HOST / GH_REPO を外して走らせる。Q_GH_HOST / Q_GH_REPO を設定すると、その値で渡す
 run_qissue() {
   desc=$1
   hook=${2:-$Q_START_HOOK}
   qpath=${3:-$Q_ISSUE_BIN:$PATH}
+  set --
+  [ -n "${Q_GH_HOST:-}" ] && set -- "$@" "GH_HOST=$Q_GH_HOST"
+  [ -n "${Q_GH_REPO:-}" ] && set -- "$@" "GH_REPO=$Q_GH_REPO"
   : > "$Q_ISSUE_LOG"
   # env の引数は代入の文脈ではないので、空白を含む JSON は引用して渡す
-  LAST_OUT=$(cd "$Q_ISSUE_REPO" && env -u GH_REPO -u GH_HOST PATH="$qpath" \
+  LAST_OUT=$(cd "$Q_ISSUE_REPO" && env -u GH_REPO -u GH_HOST "$@" PATH="$qpath" \
     FAKE_Q_LOG="$Q_ISSUE_LOG" FAKE_Q_ISSUES="$FAKE_Q_ISSUES" FAKE_Q_FAIL="$FAKE_Q_FAIL" \
     FAKE_Q_REPO="$FAKE_Q_REPO" FAKE_Q_SLEEP="$FAKE_Q_SLEEP" FAKE_Q_FAIL_STDOUT="$FAKE_Q_FAIL_STDOUT" \
     sh "$hook" 2>"$SANDBOX/qissue.err")
@@ -1787,6 +1796,8 @@ run_qissue() {
 FAKE_Q_ISSUES=''
 FAKE_Q_FAIL=''
 FAKE_Q_REPO=''
+Q_GH_HOST=''
+Q_GH_REPO=''
 FAKE_Q_SLEEP=''
 FAKE_Q_FAIL_STDOUT=''
 Q_ISSUE_QUESTIONS=$Q_ISSUE_REPO/.claude/docs/questions.md
@@ -1929,9 +1940,18 @@ for dir in $PATH; do
   done
 done
 IFS=$old_ifs
+# rm が「次の rm を PATH から探す」代役（Claude Code が PATH の先頭に置く rm の確認など）だと、上のファームに
+# それだけが入り、フックの rm が一時ファイルを消せない。システムの rm を別のディレクトリで後ろに足す
+# （command -v はハッシュ済みの代役を返すことがあるので、場所を直接見る）
+Q_RM_BIN=$SANDBOX/qissue-rm-bin
+mkdir -p "$Q_RM_BIN"
+for q_rm in /bin/rm /usr/bin/rm; do
+  [ -x "$q_rm" ] && { ln -s "$q_rm" "$Q_RM_BIN/rm"; break; }
+done
+Q_NOTIMEOUT_PATH=$Q_NOTIMEOUT_BIN:$Q_RM_BIN
 FAKE_Q_SLEEP=60
 q_started=$(date +%s)
-run_qissue 'timeout が無くて gh が応答しなくても exit 0 で、エラーを出さない' "$Q_START_HOOK" "$Q_NOTIMEOUT_BIN"
+run_qissue 'timeout が無くて gh が応答しなくても exit 0 で、エラーを出さない' "$Q_START_HOOK" "$Q_NOTIMEOUT_PATH"
 q_elapsed=$(($(date +%s) - q_started))
 FAKE_Q_SLEEP=''
 expect 'Q-001 予約のキャンセル期限' 'timeout が無くても questions.md の未回答は出す'
@@ -1941,8 +1961,65 @@ if [ "$q_elapsed" -lt 15 ]; then
 else
   fail=$((fail + 1)); printf 'FAIL timeout が無くても見張りで切り上げる（%s 秒かかった）\n' "$q_elapsed"
 fi
-run_qissue 'timeout が無くても、gh が応答すれば Issue を出す' "$Q_START_HOOK" "$Q_NOTIMEOUT_BIN"
+# 見張りの sleep がフックの標準出力を握っていると、gh がすぐ応答しても 10 秒待たされる。かかった時間も見る
+q_started=$(date +%s)
+run_qissue 'timeout が無くても、gh が応答すれば Issue を出す' "$Q_START_HOOK" "$Q_NOTIMEOUT_PATH"
+q_elapsed=$(($(date +%s) - q_started))
 expect '- #12 通知の文言をどうするか' 'timeout が無くても Issue を出す'
+if [ "$q_elapsed" -lt 3 ]; then
+  pass=$((pass + 1)); printf 'ok   [-] gh が応答すれば見張りを待たずに終わる（%s 秒）\n' "$q_elapsed"
+else
+  fail=$((fail + 1)); printf 'FAIL gh が応答すれば見張りを待たずに終わる（%s 秒かかった）\n' "$q_elapsed"
+fi
+
+# GH_HOST / GH_REPO が環境にあっても、gh には渡さない（偽の gh は残っていれば失敗する）
+Q_GH_HOST=bad.example
+Q_GH_REPO=other/repo
+run_qissue 'GH_HOST / GH_REPO が設定されていても exit 0'
+expect '- #12 通知の文言をどうするか' 'GH_HOST / GH_REPO を外して gh を呼び、Issue を出す'
+run_qissue 'timeout が無く、GH_HOST / GH_REPO が設定されていても exit 0' "$Q_START_HOOK" "$Q_NOTIMEOUT_PATH"
+expect '- #12 通知の文言をどうするか' 'timeout が無くても GH_HOST / GH_REPO を外して Issue を出す'
+Q_GH_HOST=''
+Q_GH_REPO=''
+
+# 途中で止められても、Issue のタイトルを書いた一時ファイルを残さない。
+# フックをプロセスグループごと止めるために setsid で走らせる（無い環境では飛ばす）
+if command -v setsid >/dev/null 2>&1; then
+  Q_TMPDIR=$SANDBOX/qissue-tmp
+  for q_kill_path in "$Q_ISSUE_BIN:$PATH" "$Q_NOTIMEOUT_PATH"; do
+    case $q_kill_path in ("$Q_NOTIMEOUT_PATH") q_kill_desc='timeout が無い環境' ;; (*) q_kill_desc='timeout がある環境' ;; esac
+    rm -rf "$Q_TMPDIR"
+    mkdir -p "$Q_TMPDIR"
+    # exec で繋ぎ、$! がフック（= プロセスグループの先頭）の pid になるようにする
+    (cd "$Q_ISSUE_REPO" && exec env -u GH_REPO -u GH_HOST PATH="$q_kill_path" TMPDIR="$Q_TMPDIR" \
+      FAKE_Q_LOG="$Q_ISSUE_LOG" FAKE_Q_SLEEP=60 setsid sh "$Q_START_HOOK" >/dev/null 2>&1) &
+    q_pid=$!
+    q_wait=0
+    while [ -z "$(ls -A "$Q_TMPDIR")" ] && [ "$q_wait" -lt 50 ]; do
+      sleep 0.1
+      q_wait=$((q_wait + 1))
+    done
+    q_made=$(ls -A "$Q_TMPDIR")
+    kill -TERM -- "-$q_pid" 2>/dev/null
+    wait "$q_pid" 2>/dev/null
+    q_wait=0
+    while [ -n "$(ls -A "$Q_TMPDIR")" ] && [ "$q_wait" -lt 30 ]; do
+      sleep 0.1
+      q_wait=$((q_wait + 1))
+    done
+    q_left=$(ls -A "$Q_TMPDIR")
+    if [ -n "$q_made" ] && [ -z "$q_left" ]; then
+      pass=$((pass + 1)); printf 'ok   [-] 途中で止められても一時ファイルを残さない（%s）\n' "$q_kill_desc"
+    else
+      fail=$((fail + 1))
+      printf 'FAIL 途中で止められても一時ファイルを残さない（%s）\n     作られた: %s / 残った: %s\n' \
+        "$q_kill_desc" "${q_made:-なし}" "${q_left:-なし}"
+    fi
+  done
+  rm -rf "$Q_TMPDIR"
+else
+  echo 'skip setsid コマンドが無いので、途中で止めたときの一時ファイルの試験は飛ばす'
+fi
 
 echo
 echo '=== stop-questions-reminder: 提示忘れの検出 ==='

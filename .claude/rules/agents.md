@@ -79,17 +79,24 @@ SessionStart フックにも見えない。そこで、**任せた作業で出�
   誰でも読め、Watch している人に通知も届く。その判断が秘密に触れずには書けないなら、Issue に積まず 3 段目として止めて返す
 - 1 Issue = 1 判断。立てる前に、同じ判断が積まれていないかを見て、あればそのリンクを使う
 - 探す先のリポジトリは `gh` の既定（`gh repo set-default`）に任せず、remote の URL から決める（SessionStart フックと同じ。
-  任せると別のリポジトリに積んでしまうことがある）。GraphQL が使えない環境（Claude Code のリモートセッションなど）でも
+  任せると別のリポジトリに積んでしまうことがある）。remote は `.claude/hooks/config.sh` の `HOOK_PR_REMOTE`
+  （未設定なら `origin`）を使う。フックもこの remote を読む。GraphQL が使えない環境（Claude Code のリモートセッションなど）でも
   動くように、REST の `gh api` で書く。REST の issues は PR も返すので、`pull_request` を持つものは外す。
-  GitHub Enterprise のリポジトリなら、`gh api` に `--hostname <ホスト>` を足す
+  **`gh api` には、github.com のときも含めて必ず `--hostname <remote のホスト>` を付ける**（`GH_HOST` が別のホストを
+  指す環境では、付けないと公開範囲の確認も Issue の作成も、そのホストの同名リポジトリへ送られる）。
+  一覧は 1 ページ（最大 100 件）で切れるので `--paginate` で全ページを読む（切れると、積まれている問いを見落として重複して立てる）
   ```sh
-  repo=$(git remote get-url origin | sed -e 's#/*$##' -e 's#\.git$##' | awk -F'[/:]' '{print $(NF-1) "/" $NF}')
-  gh api "repos/$repo" --jq .visibility   # public / private / internal
+  top=$(git rev-parse --show-toplevel)
+  remote=$(. "$top/.claude/hooks/config.sh" 2>/dev/null; printf '%s' "${HOOK_PR_REMOTE:-origin}")
+  url=$(git remote get-url "$remote" | sed -e 's#/*$##' -e 's#\.git$##')
+  repo=$(printf '%s\n' "$url" | awk -F'[/:]' '{print $(NF-1) "/" $NF}')
+  host=$(printf '%s\n' "$url" | sed -e 's#^[a-z][a-z0-9+.-]*://##' -e 's#^[^@/]*@##' -e 's#[:/].*##')
+  gh api --hostname "$host" "repos/$repo" --jq .visibility   # public / private / internal
   # 同じ判断が積まれていないか
-  gh api "repos/$repo/issues?labels=agent-question&state=open&per_page=100" \
+  gh api --hostname "$host" --paginate "repos/$repo/issues?labels=agent-question&state=open&per_page=100" \
     --jq '.[] | select(.pull_request == null) | "#\(.number) \(.title)"'
   # 立てる
-  gh api "repos/$repo/issues" -f title="<問い>" -F body=@<ファイル> -f 'labels[]=agent-question'
+  gh api --hostname "$host" "repos/$repo/issues" -f title="<問い>" -F body=@<ファイル> -f 'labels[]=agent-question'
   ```
 - 立てた Issue のリンクを、結果の**先頭**と、PR があれば PR の本文に書く
 - 判断に関わらない部分は進める。答えが出るまで、その判断を前提にした PR はマージしない

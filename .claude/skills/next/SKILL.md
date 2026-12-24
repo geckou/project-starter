@@ -22,10 +22,10 @@ description: ロードマップから次に着手すべきタスクを選定し�
    - `git worktree list` に出ている作業ブランチと、手元の作業ブランチ（`git branch --list 'feat/*' 'fix/*'`。
      担当は終える前にブランチを手放すので、worktree の一覧には出ないことがある。マージ済みの PR のブランチと、
      やめると決めた作業のブランチは除く。squash マージなので `git branch --merged` ではマージ済みか分からない。
-     head ブランチが同じで、閉じていてマージ済みの PR があるかを REST で確かめる。`repo` は remote の URL から決める。
-     → `.claude/rules/agents.md`「判断が要る点の積み方」）
+     head ブランチが同じで、閉じていてマージ済みの PR があるかを REST で確かめる。`repo` と `host` は remote の URL から決め、
+     `--hostname` と `--paginate` を付ける。→ `.claude/rules/agents.md`「判断が要る点の積み方」）
      ```sh
-     gh api "repos/$repo/pulls?state=closed&head=${repo%%/*}:<ブランチ>&per_page=100" \
+     gh api --hostname "$host" --paginate "repos/$repo/pulls?state=closed&head=${repo%%/*}:<ブランチ>&per_page=100" \
        --jq '.[] | select(.merged_at != null) | .number'
      ```
    - open な PR、リモートの作業ブランチ

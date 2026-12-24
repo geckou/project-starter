@@ -21,11 +21,17 @@ GitHub Issue に積んだ確認事項（→ `.claude/rules/agents.md`「判断�
 - `.claude/docs/questions.md` の「未回答」セクション
 - `agent-question` ラベルの open な Issue。探す先は `gh` の既定に任せず remote の URL から決め、GraphQL が使えない
   環境でも動くように REST で読む。REST の issues は PR も返すので、`pull_request` を持つものは外す
-  （→ `.claude/rules/agents.md`「判断が要る点の積み方」。GitHub Enterprise なら `gh api` に `--hostname <ホスト>` を足す）。
+  （→ `.claude/rules/agents.md`「判断が要る点の積み方」）。remote は `.claude/hooks/config.sh` の `HOOK_PR_REMOTE`
+  （未設定なら `origin`）。`gh api` には github.com のときも含めて必ず `--hostname <remote のホスト>` を付け
+  （`GH_HOST` が別のホストを指していても remote のホストを読む）、`--paginate` で 100 件を超える分も読む。
   `gh` が使えなければ GitHub MCP で読み、どちらも無ければ Issue は読めなかったと伝えて `questions.md` だけで進める
   ```sh
-  repo=$(git remote get-url origin | sed -e 's#/*$##' -e 's#\.git$##' | awk -F'[/:]' '{print $(NF-1) "/" $NF}')
-  gh api "repos/$repo/issues?labels=agent-question&state=open&per_page=100" \
+  top=$(git rev-parse --show-toplevel)
+  remote=$(. "$top/.claude/hooks/config.sh" 2>/dev/null; printf '%s' "${HOOK_PR_REMOTE:-origin}")
+  url=$(git remote get-url "$remote" | sed -e 's#/*$##' -e 's#\.git$##')
+  repo=$(printf '%s\n' "$url" | awk -F'[/:]' '{print $(NF-1) "/" $NF}')
+  host=$(printf '%s\n' "$url" | sed -e 's#^[a-z][a-z0-9+.-]*://##' -e 's#^[^@/]*@##' -e 's#[:/].*##')
+  gh api --hostname "$host" --paginate "repos/$repo/issues?labels=agent-question&state=open&per_page=100" \
     --jq '.[] | select(.pull_request == null) | "#\(.number) \(.title)"'
   ```
 
@@ -49,23 +55,26 @@ Issue の項目には番号（`#12` など）を添えて、どこに積まれ�
 
 **Issue の項目**（任せた作業の判断）:
 
-- **回答が出た** → Issue に回答をコメントして閉じる（`repo` は手順 1 と同じく remote の URL から決める）。
-  コメントには秘密を書かない（public なリポジトリなら誰でも読める）
+- **回答が出た** → Issue に回答をコメントして閉じる（`repo` と `host` は手順 1 と同じく remote の URL から決め、
+  `--hostname` も同じく付ける）。コメントには秘密を書かない（public なリポジトリなら誰でも読める）
   ```sh
-  gh api "repos/$repo/issues/<番号>/comments" -f body="<回答>"
-  gh api -X PATCH "repos/$repo/issues/<番号>" -f state=closed
+  gh api --hostname "$host" "repos/$repo/issues/<番号>/comments" -f body="<回答>"
+  gh api --hostname "$host" -X PATCH "repos/$repo/issues/<番号>" -f state=closed
   ```
 - **関連の PR がもうマージ済み** → 判断に関わらない部分の PR は先にマージしてよい（→ `.claude/rules/agents.md`
   「判断が要る点の積み方」）ので、担当を再開させる前に確かめる。squash マージなので `git branch --merged` では分からない。
   head ブランチが同じで、閉じていてマージ済みの PR を REST で探す
   ```sh
-  gh api "repos/$repo/pulls?state=closed&head=${repo%%/*}:<作業ブランチ>&per_page=100" \
+  gh api --hostname "$host" --paginate "repos/$repo/pulls?state=closed&head=${repo%%/*}:<作業ブランチ>&per_page=100" \
     --jq '.[] | select(.merged_at != null) | "#\(.number) \(.base.ref)"'
   ```
   出てきたら、そのブランチは使い回さない（squash マージ済みのブランチに足すと、マージ済みの変更がもう一度差分に出る）。
-  担当は `git fetch origin --prune` をしてから、別のコマンドで、PR の base（通常は `origin/production`、QA 修正なら
-  その `origin/release/<版>`）から新しい作業ブランチを切り、仕様書の更新と続きの実装をそこに入れる
-  （→ `.claude/rules/agents.md`「同じ作業ツリーを複数のエージェントで触らない」）
+  担当は `git fetch origin --prune` をしてから、別のコマンドで新しい作業ブランチを切り、仕様書の更新と続きの実装を
+  そこに入れる（→ `.claude/rules/agents.md`「同じ作業ツリーを複数のエージェントで触らない」）。切る元は
+  `.claude/rules/git.md`「Git ブランチ運用」に合わせ、PR の base ではなく**通常は `origin/production`**。PR が
+  `release/*` へ入っていて、続きがその変更を前提にするなら、切ったあとで `origin/release/<版>` を取り込む
+  （`pre-git-guard.sh` は `feat/*` などを `release/*` から切るのを止める）。**QA 修正の `fix/*` だけは**対象の
+  `origin/release/<版>` から切ってよい
 - **止まっている担当** → その担当にメッセージを送り、回答と Issue のリンクを渡して再開させる（関連の PR が
   マージ済みなら、新しいブランチを切ることも伝える）。再開できなければ、新しい担当に、Issue の「関連」にある
   作業ブランチ名と PR、回答、それまでの経緯を渡して起動する

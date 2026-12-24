@@ -88,17 +88,30 @@ question_issues() {
   # timeout が無い環境（macOS の既定）では、sleep と kill で 10 秒の見張りを付ける
   # （見張りの出力は捨てる。残った sleep がフックの標準出力を握ると、そのぶん終わりが遅れる）
   _tmp=$(mktemp 2>/dev/null) || return 0
+  # 途中で止められても、Issue のタイトルを書いた一時ファイルを残さない。
+  # この関数は $(...) の中（サブシェル）で動くので、trap はサブシェルだけに効き、フックの終了コードと出力は変わらない。
+  # dash はシグナルの trap のあとも処理を続けるので、シグナルでは exit して EXIT の trap で消す
+  trap 'rm -f "$_tmp" 2>/dev/null' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # gh は裏で走らせて wait で待つ。wait はシグナルを受けるとすぐ戻るので、止められたらその場で trap が消す
+  # （前で走らせると、trap は gh が終わるまで待たされる。timeout は自分のプロセスグループに移るので、
+  # フックのプロセスグループごと止めても timeout と gh は止まらない）
+  _watch=''
   if command -v timeout >/dev/null 2>&1; then
-    (unset GH_HOST GH_REPO; timeout 10 "$@") >"$_tmp" 2>/dev/null
-    _status=$?
+    (unset GH_HOST GH_REPO; exec timeout 10 "$@") >"$_tmp" 2>/dev/null &
+    _pid=$!
   else
     (unset GH_HOST GH_REPO; exec "$@") >"$_tmp" 2>/dev/null &
     _pid=$!
     (sleep 10; kill "$_pid" 2>/dev/null) >/dev/null 2>&1 &
     _watch=$!
-    # 止めたジョブについてシェルが出す「Terminated」も捨てる
-    wait "$_pid" 2>/dev/null
-    _status=$?
+  fi
+  # 止めたジョブについてシェルが出す「Terminated」も捨てる
+  wait "$_pid" 2>/dev/null
+  _status=$?
+  if [ -n "$_watch" ]; then
     kill "$_watch" 2>/dev/null
     wait "$_watch" 2>/dev/null
   fi
