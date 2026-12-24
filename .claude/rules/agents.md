@@ -87,7 +87,7 @@ SessionStart フックにも見えない。そこで、**任せた作業で出�
   一覧は 1 ページ（最大 100 件）で切れるので `--paginate` で全ページを読む（切れると、積まれている問いを見落として重複して立てる）
   ```sh
   top=$(git rev-parse --show-toplevel)
-  remote=$(. "$top/.claude/hooks/config.sh" 2>/dev/null; printf '%s' "${HOOK_PR_REMOTE:-origin}")
+  remote=$(f="$top/.claude/hooks/config.sh"; [ -f "$f" ] && . "$f"; printf '%s' "${HOOK_PR_REMOTE:-origin}")
   url=$(git remote get-url "$remote" | sed -e 's#/*$##' -e 's#\.git$##')
   repo=$(printf '%s\n' "$url" | awk -F'[/:]' '{print $(NF-1) "/" $NF}')
   host=$(printf '%s\n' "$url" | sed -e 's#^[a-z][a-z0-9+.-]*://##' -e 's#^[^@/]*@##' -e 's#[:/].*##')
