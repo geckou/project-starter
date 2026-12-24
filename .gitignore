@@ -61,3 +61,6 @@ apps/functions/dist/
 # google credentials
 **/google*.json
 !**/google*.json.example
+
+# Claude Code がサブエージェント用に作る git worktree（→ .claude/rules/agents.md）
+.claude/worktrees/

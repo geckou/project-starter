@@ -40,7 +40,7 @@ HOOK_QUESTIONS_FILE=${HOOK_QUESTIONS_FILE:-'.claude/docs/questions.md'}
 HOOK_ROADMAP_FILE=${HOOK_ROADMAP_FILE:-'.claude/docs/roadmap.md'}
 
 # PR の有無を見る stop-pr-reminder.sh と、PR のマージの関門（pre-git-guard.sh）が使う
-# リモート名と既定ブランチ。pre-git-guard.sh は、派生プロジェクトでこのブランチへの
+# リモート名と既定ブランチ（リモート名は、agent-question ラベルの Issue を読む session-start-questions.sh も使う）。pre-git-guard.sh は、派生プロジェクトでこのブランチへの
 # マージをリリース（人が判断する）として扱う。
 # 派生プロジェクトが既定ブランチを main にしている場合はここを変える
 HOOK_PR_REMOTE=${HOOK_PR_REMOTE:-'origin'}
@@ -54,5 +54,5 @@ HOOK_PR_BASE_BRANCH=${HOOK_PR_BASE_BRANCH:-'production'}
 HOOK_MERGE_REQUIRED_CHECKS=${HOOK_MERGE_REQUIRED_CHECKS-'CI'}
 
 # GitHub Enterprise を使う場合のホスト名（例: ghe.example.com）。
-# 未設定なら github.com の remote だけを見る
+# 未設定なら github.com の remote だけを見る（stop-pr-reminder.sh と session-start-questions.sh）
 HOOK_PR_GITHUB_HOST=${HOOK_PR_GITHUB_HOST:-''}

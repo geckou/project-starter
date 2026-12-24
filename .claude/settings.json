@@ -12,7 +12,8 @@
           },
           {
             "type": "command",
-            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start-questions.sh"
+            "command": "sh \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start-questions.sh",
+            "timeout": 15
           }
         ]
       }
