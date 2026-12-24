@@ -11,7 +11,7 @@ set -u
 #   pre-git-guard.sh      PreToolUse(Bash)   git 操作の検証
 #   post-edit-reminder.sh PostToolUse(Edit)  監視パスのリマインド
 #   stop-dod-check.sh     Stop               DoD の自動実行
-#   session-start-questions.sh  SessionStart   未回答の確認事項（questions.md と question ラベルの Issue）の抽出
+#   session-start-questions.sh  SessionStart   未回答の確認事項（questions.md と agent-question ラベルの Issue）の抽出
 #   stop-questions-reminder.sh  Stop           確認事項の提示忘れの検出
 #   stop-pr-reminder.sh         Stop           push 済みなのに PR が無い状態の検出
 #
@@ -1712,7 +1712,7 @@ run_qstart 'Q-001 予約のキャンセル期限' '既定のパスを読む' \
   "$NOCONFIG/session-start-questions.sh"
 
 
-# 任せた作業の確認事項は `question` ラベルの Issue に積む（.claude/rules/agents.md）。
+# 任せた作業の確認事項は `agent-question` ラベルの Issue に積む（.claude/rules/agents.md）。
 # Issue は gh に聞くので、偽の gh を PATH の先頭へ置いて応答を制御する。
 # 探す先は remote の URL で決まるため、専用のリポジトリを作って URL を GitHub の形にする
 Q_ISSUE_REPO=$SANDBOX/qissue-repo
@@ -1728,6 +1728,8 @@ cat > "$Q_ISSUE_BIN/gh" <<'FAKEGH'
 # 呼ばれた引数を FAKE_Q_LOG に残し、--jq はフックの代わりにここで適用する
 printf '%s\n' "$*" >> "$FAKE_Q_LOG"
 [ -n "$FAKE_Q_FAIL" ] && { echo 'HTTP 401: Bad credentials (https://api.github.com/)' >&2; exit 1; }
+# ネットワークが詰まった代役。exec で置き換え、timeout の signal が sleep に直接届くようにする
+[ -n "$FAKE_Q_SLEEP" ] && exec sleep "$FAKE_Q_SLEEP"
 [ "$1" = api ] || exit 1
 shift
 [ "$1" = --hostname ] && shift 2
@@ -1736,7 +1738,7 @@ case $1 in
   ("repos/${FAKE_Q_REPO:-geckou/derived-app}/issues?"*) ;;
   (*) echo "fake gh: 探す先が違います: $1" >&2; exit 1 ;;
 esac
-case $1 in (*labels=question*) ;; (*) exit 1 ;; esac
+case $1 in (*labels=agent-question*) ;; (*) exit 1 ;; esac
 case $1 in (*state=open*) ;; (*) exit 1 ;; esac
 shift
 filter=.
@@ -1767,7 +1769,7 @@ run_qissue() {
   # env の引数は代入の文脈ではないので、空白を含む JSON は引用して渡す
   LAST_OUT=$(cd "$Q_ISSUE_REPO" && env -u GH_REPO -u GH_HOST PATH="$qpath" \
     FAKE_Q_LOG="$Q_ISSUE_LOG" FAKE_Q_ISSUES="$FAKE_Q_ISSUES" FAKE_Q_FAIL="$FAKE_Q_FAIL" \
-    FAKE_Q_REPO="$FAKE_Q_REPO" sh "$hook" 2>"$SANDBOX/qissue.err")
+    FAKE_Q_REPO="$FAKE_Q_REPO" FAKE_Q_SLEEP="$FAKE_Q_SLEEP" sh "$hook" 2>"$SANDBOX/qissue.err")
   status=$?
   Q_ERR=$(cat "$SANDBOX/qissue.err")
   if [ "$status" = 0 ] && [ -z "$Q_ERR" ]; then
@@ -1782,21 +1784,23 @@ run_qissue() {
 FAKE_Q_ISSUES=''
 FAKE_Q_FAIL=''
 FAKE_Q_REPO=''
+FAKE_Q_SLEEP=''
 Q_ISSUE_QUESTIONS=$Q_ISSUE_REPO/.claude/docs/questions.md
 printf '# q\n\n## 未回答\n\n### Q-001 予約のキャンセル期限\n' > "$Q_ISSUE_QUESTIONS"
 
 echo
-echo '=== session-start-questions: question ラベルの Issue ==='
+echo '=== session-start-questions: agent-question ラベルの Issue ==='
 FAKE_Q_ISSUES=$(jq -n --argjson a "$(issue_json 12 '通知の文言をどうするか')" \
   --argjson b "$(issue_json 13 'PR は出さない' pr)" '[$a, $b]')
 run_qissue 'Issue があっても exit 0 で、標準エラーに何も出さない'
 expect '任せた作業の確認事項' 'Issue の見出しを出す'
 expect '1 件' 'Issue の件数を出す'
 expect '- #12 通知の文言をどうするか' 'Issue の番号とタイトルを出す'
-refute '#13' 'question ラベルの PR は出さない'
+refute '#13' 'agent-question ラベルの PR は出さない'
 expect 'Q-001 予約のキャンセル期限' 'questions.md の未回答もあわせて出す'
 LAST_OUT=$(cat "$Q_ISSUE_LOG")
 expect 'repos/geckou/derived-app/issues?' 'remote の URL のリポジトリを探す'
+refute '--hostname' 'github.com なら --hostname を渡さない'
 
 rm -f "$Q_ISSUE_QUESTIONS"
 run_qissue 'questions.md が無くても Issue だけは出す'
@@ -1864,6 +1868,40 @@ unset HOOK_PR_GITHUB_HOST
 git -C "$Q_ISSUE_REPO" remote set-url origin git@github.com:geckou/derived-app.git
 run_qissue 'config.sh が無くても Issue を読む' "$NOCONFIG/session-start-questions.sh"
 expect '- #12 通知の文言をどうするか' 'config.sh が無くても既定値（origin）で Issue を出す'
+
+# git は末尾の / やポート付きの ssh の URL でも動くので、フックも同じリポジトリとして読む
+git -C "$Q_ISSUE_REPO" remote set-url origin https://github.com/geckou/derived-app/
+run_qissue 'remote の URL の末尾に / があっても exit 0'
+expect '- #12 通知の文言をどうするか' '末尾の / を落として Issue を出す'
+LAST_OUT=$(cat "$Q_ISSUE_LOG")
+expect 'repos/geckou/derived-app/issues?' '末尾の / を落としたリポジトリを探す'
+
+git -C "$Q_ISSUE_REPO" remote set-url origin ssh://git@github.com:22/geckou/derived-app.git
+run_qissue 'ポート付きの ssh の remote でも exit 0'
+expect '- #12 通知の文言をどうするか' 'ポートを落として github.com として Issue を出す'
+LAST_OUT=$(cat "$Q_ISSUE_LOG")
+expect 'repos/geckou/derived-app/issues?' 'ポート付きの ssh の URL からリポジトリを読む'
+refute '--hostname' 'ポート付きでも github.com なら --hostname を渡さない'
+
+# ネットワークが詰まっても、timeout があればセッションの開始を長く待たせない
+# （無い環境では settings.json の "timeout" がフックごと止める）
+git -C "$Q_ISSUE_REPO" remote set-url origin https://github.com/geckou/derived-app.git
+if command -v timeout >/dev/null 2>&1; then
+  FAKE_Q_SLEEP=60
+  q_started=$(date +%s)
+  run_qissue 'gh が応答しなくても exit 0 で、エラーを出さない'
+  q_elapsed=$(($(date +%s) - q_started))
+  FAKE_Q_SLEEP=''
+  expect 'Q-001 予約のキャンセル期限' 'gh が詰まっても questions.md の未回答は出す'
+  refute '任せた作業の確認事項' 'gh が詰まったら Issue の見出しは出さない'
+  if [ "$q_elapsed" -lt 30 ]; then
+    pass=$((pass + 1)); printf 'ok   [-] timeout で切り上げる（%s 秒）\n' "$q_elapsed"
+  else
+    fail=$((fail + 1)); printf 'FAIL timeout で切り上げる（%s 秒かかった）\n' "$q_elapsed"
+  fi
+else
+  echo 'skip timeout コマンドが無いので、gh が詰まったときの試験は飛ばす'
+fi
 
 echo
 echo '=== stop-questions-reminder: 提示忘れの検出 ==='

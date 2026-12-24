@@ -54,7 +54,7 @@ core              LP が作れる最小構成（Next.js + Hosting + CI/deploy + 
 プロダクトの「何を作るか」「どう作るか」は `.claude/docs/` で管理する。実装時はまずこれらを読み、
 全体像を把握してから作業を始めること。**技術仕様は `spec.md`、進捗・タスク状態は `roadmap.md` の
 機能ステータス表を正とする。** 企画書（`planning.md`）は背景・ターゲット・優先度の参考。
-ユーザー確認待ちの判断は `questions.md`（任せた作業では `question` ラベルの Issue。→ `.claude/rules/workflow.md`「自律性の境界」）。一覧は `.claude/rules/tooling.md`「詳細リファレンス」。
+ユーザー確認待ちの判断は `questions.md`（任せた作業では `agent-question` ラベルの Issue。→ `.claude/rules/workflow.md`「自律性の境界」）。一覧は `.claude/rules/tooling.md`「詳細リファレンス」。
 
 Figma: `<Figma URL>`（⚠️ scaffold 後に実際の URL へ置換。未使用なら行ごと削除）
 

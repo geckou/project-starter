@@ -32,8 +32,14 @@
   会話の流れを知らないので、ユーザーの言葉（どこまで進めてよいか、止める条件）はそのまま渡す
 - **ユーザーの承認が要る判断は、サブエージェントでは決めない**（→ `.claude/rules/workflow.md`「自律性の境界」）。
   3 段目（その場で止めて聞く）に当たるなら、サブエージェントはそこで止めて結果を返し、メインがユーザーに
-  確かめる。2 段目（保留して進める）なら、その部分を保留して残りを進め、`question` ラベルの Issue に積む
-  （→ 下の「判断が要る点の積み方」）。ツールの権限の確認はメインのセッションに出るので、ユーザーがそこで答える
+  確かめる。2 段目（保留して進める）なら、その部分を保留して残りを進め、`agent-question` ラベルの Issue に積む
+  （→ 下の「判断が要る点の積み方」）。サブエージェントは `AskUserQuestion` を使えないので、ユーザーに聞くのは常にメイン
+- バックグラウンドのサブエージェントが権限の確認が要るツールを呼ぶと、その確認は、どのサブエージェントからかを
+  添えてメインのセッションに出る。ユーザーが許可すれば続き、Esc で断ればそのツールの呼び出し 1 回だけが拒否されて、
+  サブエージェントは動き続ける（セッションの間ずっと有効な許可で答えると、メインの会話を含むセッション全体に効く）。
+  **拒否されたツールの呼び出しは、別の手段（別のコマンド・別のツール・書き方を変えた同じコマンド）で試し直さない。**
+  サブエージェントは、何が拒否されたか（ツールと、何をしようとしたか）を結果に書いてメインに返し、メインが
+  ユーザーに確かめる
 - メインは、任せた作業を**任せた時点から、PR がマージされるか作業をやめるまで**「任せ中」として覚えておく。
   担当が結果を返しても（push 前・PR 前・判断待ちで保留中でも）外さない。同じ機能を別の担当に重ねて任せないため
   （`/next` の候補からも外す）
@@ -61,20 +67,30 @@
 
 担当の worktree のブランチで `questions.md` に積んでも、マージされるまでメインの作業ツリーにも、`/questions` にも
 SessionStart フックにも見えない。そこで、**任せた作業で出た 2 段目の判断（保留して進める）は、担当が自分で
-`question` ラベルの GitHub Issue に積む。**
+`agent-question` ラベルの GitHub Issue に積む。**
 
 - タイトルは一行の問い。本文には `questions.md` の 1 項目と同じ中身を書く
   - 状況: 何をどこまで作っていて、なぜ判断が要るのか（2〜3 行）
   - 選択肢と**推奨案**（推奨には理由を 1 行）
   - ブロック: この回答が出るまで進まない作業
   - 関連: PR（あれば）と作業ブランチ名
-- **本文に秘密を書かない**（トークン・鍵・`.env` の値・個人情報）。Issue はリポジトリを読める人全員に見える
-- 1 Issue = 1 判断。立てる前に `gh issue list --label question --state open`（GraphQL が使えない環境では
-  `gh api 'repos/{owner}/{repo}/issues?labels=question&state=open'`）で同じ判断が積まれていないか見て、
-  あればそのリンクを使う
-- 立て方は `gh issue create --label question --title "<問い>" --body-file <ファイル>`。GraphQL が使えない環境
-  （Claude Code のリモートセッションなど）では
-  `gh api repos/{owner}/{repo}/issues -f title="<問い>" -F body=@<ファイル> -f 'labels[]=question'`
+- **本文に秘密を書かない**（トークン・鍵・`.env` の値・個人情報・社外に出していない予定や数字）。Issue はリポジトリを
+  読める人全員に見える。立てる前にリポジトリの公開範囲を確かめる（下の `visibility`）。public なリポジトリの Issue は
+  誰でも読め、Watch している人に通知も届く。その判断が秘密に触れずには書けないなら、Issue に積まず 3 段目として止めて返す
+- 1 Issue = 1 判断。立てる前に、同じ判断が積まれていないかを見て、あればそのリンクを使う
+- 探す先のリポジトリは `gh` の既定（`gh repo set-default`）に任せず、remote の URL から決める（SessionStart フックと同じ。
+  任せると別のリポジトリに積んでしまうことがある）。GraphQL が使えない環境（Claude Code のリモートセッションなど）でも
+  動くように、REST の `gh api` で書く。REST の issues は PR も返すので、`pull_request` を持つものは外す。
+  GitHub Enterprise のリポジトリなら、`gh api` に `--hostname <ホスト>` を足す
+  ```sh
+  repo=$(git remote get-url origin | sed -e 's#/*$##' -e 's#\.git$##' | awk -F'[/:]' '{print $(NF-1) "/" $NF}')
+  gh api "repos/$repo" --jq .visibility   # public / private / internal
+  # 同じ判断が積まれていないか
+  gh api "repos/$repo/issues?labels=agent-question&state=open&per_page=100" \
+    --jq '.[] | select(.pull_request == null) | "#\(.number) \(.title)"'
+  # 立てる
+  gh api "repos/$repo/issues" -f title="<問い>" -F body=@<ファイル> -f 'labels[]=agent-question'
+  ```
 - 立てた Issue のリンクを、結果の**先頭**と、PR があれば PR の本文に書く
 - 判断に関わらない部分は進める。答えが出るまで、その判断を前提にした PR はマージしない
   （`.claude/rules/merge-flow.md`「止める条件」）
@@ -126,5 +142,5 @@ git worktree を作る（`.gitignore` に入れてある）。
   - 終える直前に `git switch --detach` して、ブランチを手放す（続きを別の worktree で開けるようにする。
     コミットしていない変更は worktree に取り残されるので、必ずコミットしてから）
   - 判断が要る点が出たら、worktree の `questions.md` には積まない（`/questions` も SessionStart フックも
-    メインの作業ツリーしか読まない）。2 段目なら `question` ラベルの Issue を自分で立て、3 段目なら止めて返す
+    メインの作業ツリーしか読まない）。2 段目なら `agent-question` ラベルの Issue を自分で立て、3 段目なら止めて返す
     （→ 上の「判断が要る点の積み方」）。どちらも結果の先頭に書き、PR があれば本文にも書く

@@ -5,7 +5,7 @@
 # （.claude/rules/workflow.md「自律性の境界」）。積んだまま誰も見ない状態になるのを防ぐのがこのフック。
 # ユーザーの細切れの空き時間に「まとめて答える」入口でもある。
 #
-# サブエージェントに任せた作業で出た確認事項は、questions.md ではなく `question` ラベルの
+# サブエージェントに任せた作業で出た確認事項は、questions.md ではなく `agent-question` ラベルの
 # GitHub Issue に積む（worktree のブランチの questions.md は、マージまでメインから見えないため。
 # → .claude/rules/agents.md「判断が要る点の積み方」）。その open な Issue もあわせて出す。
 #
@@ -19,7 +19,7 @@ hook_dir=$(dirname "$0")
 
 file=${HOOK_QUESTIONS_FILE:-.claude/docs/questions.md}
 remote=${HOOK_PR_REMOTE:-origin}
-label=question
+label=agent-question
 # 文脈に入れる Issue の上限（多すぎると文脈を食う）。全件は /questions が gh で読む
 issue_limit=10
 
@@ -37,7 +37,7 @@ if [ -f "$file" ]; then
   ' "$file")
 fi
 
-# open な `question` ラベルの Issue を「#番号 タイトル」で 1 行ずつ出す。どこかで失敗したら何も出さない。
+# open な `agent-question` ラベルの Issue を「#番号 タイトル」で 1 行ずつ出す。どこかで失敗したら何も出さない。
 # 探す先は remote の URL から決める（stop-pr-reminder.sh と同じ。gh に任せると
 # gh repo set-default の設定先を見に行き、別のリポジトリの Issue を出してしまう）。
 # GraphQL が使えない環境（Claude Code のリモートセッションなど）でも動くように REST の API を使う
@@ -45,11 +45,17 @@ question_issues() {
   command -v gh >/dev/null 2>&1 || return 0
   git rev-parse --git-dir >/dev/null 2>&1 || return 0
   remote_url=$(git remote get-url "$remote" 2>/dev/null) || return 0
+  # 末尾の / は付けたままでも git は動くので、読む前に落とす（https://github.com/<owner>/<repo>/ など）
+  while :; do
+    case $remote_url in (*/) remote_url=${remote_url%/} ;; (*) break ;; esac
+  done
 
   remote_host=$(printf '%s' "$remote_url" |
     sed -n -e 's#^git@\([^:]*\):.*#\1#p' -e 's#^ssh://\([^/]*\)/.*#\1#p' \
       -e 's#^[a-z][a-z0-9+.-]*://\([^/]*\)/.*#\1#p' | head -1)
   remote_host=${remote_host#*@}
+  # ポートは gh のホスト名に含めない（ssh://git@github.com:22/<owner>/<repo>.git など）
+  remote_host=${remote_host%%:*}
   remote_path=$(printf '%s' "$remote_url" |
     sed -e 's#^git@[^:]*:#/#' -e 's#^ssh://[^/]*/#/#' \
       -e 's#^[a-z][a-z0-9+.-]*://[^/]*/#/#' -e 's#\.git$##' -e 's#^/##')

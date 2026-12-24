@@ -40,7 +40,7 @@ HOOK_QUESTIONS_FILE=${HOOK_QUESTIONS_FILE:-'.claude/docs/questions.md'}
 HOOK_ROADMAP_FILE=${HOOK_ROADMAP_FILE:-'.claude/docs/roadmap.md'}
 
 # PR の有無を見る stop-pr-reminder.sh と、PR のマージの関門（pre-git-guard.sh）が使う
-# リモート名と既定ブランチ（リモート名は、question ラベルの Issue を読む session-start-questions.sh も使う）。pre-git-guard.sh は、派生プロジェクトでこのブランチへの
+# リモート名と既定ブランチ（リモート名は、agent-question ラベルの Issue を読む session-start-questions.sh も使う）。pre-git-guard.sh は、派生プロジェクトでこのブランチへの
 # マージをリリース（人が判断する）として扱う。
 # 派生プロジェクトが既定ブランチを main にしている場合はここを変える
 HOOK_PR_REMOTE=${HOOK_PR_REMOTE:-'origin'}

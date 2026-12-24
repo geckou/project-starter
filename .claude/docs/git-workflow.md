@@ -1212,7 +1212,7 @@ scaffold 直後のリポジトリにこのラベルは無いので、先に作�
 | `template-sync` | `.github/workflows/template-sync.yml` の `pr_labels` |
 | `dependencies` / `security` | `renovate/default.json` |
 | `task` / `from-downstream` | `.github/ISSUE_TEMPLATE/` |
-| `question` | 任せた作業の確認事項（`.claude/rules/agents.md`「判断が要る点の積み方」。GitHub の既定のラベルなので、多くのリポジトリには既にある） |
+| `agent-question` | 任せた作業の確認事項（`.claude/rules/agents.md`「判断が要る点の積み方」。GitHub の既定の `question` は人や Issue フォームも使うので、エージェント専用のラベルにしている） |
 
 手で作るなら次のとおり。
 

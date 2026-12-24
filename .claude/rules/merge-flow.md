@@ -52,14 +52,14 @@ Renovate・Template Sync などの bot や、他の人が出した PR はその�
 
 **止める条件（人の判断が要る）** — 当たったらマージせず、PR に理由をコメントしてユーザーに伝え、
 進められる別の作業へ移る（判断の中身が `.claude/rules/workflow.md`「自律性の境界」2 段目に当たるなら `questions.md` にも積む。
-サブエージェントが回しているときは `question` ラベルの Issue に積む。→ `.claude/rules/agents.md`「判断が要る点の積み方」）。
+サブエージェントが回しているときは `agent-question` ラベルの Issue に積む。→ `.claude/rules/agents.md`「判断が要る点の積み方」）。
 
 - Copilot の指摘に同意できない（理由を返信し、そのスレッドは resolve せずに残す。Copilot は同じ指摘を
   繰り返さないので、退けるかどうかは人が決める。止めてユーザーに伝え、ユーザーが退けてマージしてよいと
   言ったら `gh pr merge` を実行し、フックの確認で承認してもらう）、または直し方が `.claude/rules/workflow.md`「自律性の境界」2 段目の判断（データモデル・ルール・依存・課金・仕様書にない機能・決まっていない
   命名や文言）になる
 - セルフレビューか Copilot のレビューを 10 回回しても指摘が尽きない
-- ユーザーの回答を得ていない判断（`questions.md` の未回答、`question` ラベルの open な Issue、承認待ちの `spec.md` の追記）を前提にしている
+- ユーザーの回答を得ていない判断（`questions.md` の未回答、`agent-question` ラベルの open な Issue、承認待ちの `spec.md` の追記）を前提にしている
 - Copilot の総評が「Needs a closer look」（静的なレビューでは確かめられない点が残る。実機での確認など）
 - CI が自分の差分と関係のない理由で落ちていて、直すのが今の関心事ではない
 - 人のレビューで変更を求められている（Changes requested）、人が始めたレビューのスレッドが未解決のまま
