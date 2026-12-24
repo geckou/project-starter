@@ -84,12 +84,26 @@ question_issues() {
     --jq '.[] | select(.pull_request == null) | "#\(.number) \(.title)"'
   # gh api は HTTP エラー（404・403・レート制限）のとき、エラーの JSON を標準出力に出して失敗する。
   # 成功したときだけ出力を使う（失敗の出力を Issue の一覧として文脈に入れない）
+  # GH_HOST / GH_REPO が環境にあると、gh がそちらのホスト・リポジトリを見に行くので外す。
+  # timeout が無い環境（macOS の既定）では、sleep と kill で 10 秒の見張りを付ける
+  # （見張りの出力は捨てる。残った sleep がフックの標準出力を握ると、そのぶん終わりが遅れる）
+  _tmp=$(mktemp 2>/dev/null) || return 0
   if command -v timeout >/dev/null 2>&1; then
-    _out=$(timeout 10 "$@" 2>/dev/null) || return 0
+    (unset GH_HOST GH_REPO; timeout 10 "$@") >"$_tmp" 2>/dev/null
+    _status=$?
   else
-    _out=$("$@" 2>/dev/null) || return 0
+    (unset GH_HOST GH_REPO; exec "$@") >"$_tmp" 2>/dev/null &
+    _pid=$!
+    (sleep 10; kill "$_pid" 2>/dev/null) >/dev/null 2>&1 &
+    _watch=$!
+    # 止めたジョブについてシェルが出す「Terminated」も捨てる
+    wait "$_pid" 2>/dev/null
+    _status=$?
+    kill "$_watch" 2>/dev/null
+    wait "$_watch" 2>/dev/null
   fi
-  [ -n "$_out" ] && printf '%s\n' "$_out"
+  [ "$_status" = 0 ] && cat "$_tmp"
+  rm -f "$_tmp" 2>/dev/null
   return 0
 }
 
@@ -119,7 +133,7 @@ if [ -n "$issues" ]; then
   echo
   printf '%s\n' "$issues" | head -n "$issue_limit" | sed 's/^/- /'
   if [ "$issue_count" -gt "$issue_limit" ]; then
-    echo "- ほかにもある（全件は \`gh issue list --label $label --state open\`）"
+    echo "- ほかにもある（全件は \`/questions\` で見る）"
   fi
   echo
   echo "選択肢・推奨案・止まっている作業は各 Issue の本文にある。ユーザーが答えられる状況なら \`/questions\` でまとめて提示する。回答が出たら Issue に回答をコメントして閉じ、止まっている担当を再開させる。"

@@ -1894,7 +1894,7 @@ expect 'repos/geckou/derived-app/issues?' 'ポート付きの ssh の URL から
 refute '--hostname' 'ポート付きでも github.com なら --hostname を渡さない'
 
 # ネットワークが詰まっても、timeout があればセッションの開始を長く待たせない
-# （無い環境では settings.json の "timeout" がフックごと止める）
+# （無い環境はフック自身の見張りで切る。下の試験）
 git -C "$Q_ISSUE_REPO" remote set-url origin https://github.com/geckou/derived-app.git
 if command -v timeout >/dev/null 2>&1; then
   FAKE_Q_SLEEP=60
@@ -1912,6 +1912,37 @@ if command -v timeout >/dev/null 2>&1; then
 else
   echo 'skip timeout コマンドが無いので、gh が詰まったときの試験は飛ばす'
 fi
+
+# timeout コマンドが無い環境（macOS の既定）でも、フック自身の見張りで 10 秒で切り上げる
+Q_NOTIMEOUT_BIN=$SANDBOX/qissue-notimeout-bin
+mkdir -p "$Q_NOTIMEOUT_BIN"
+ln -s "$Q_ISSUE_BIN/gh" "$Q_NOTIMEOUT_BIN/gh"
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+  [ -d "$dir" ] || continue
+  case $dir in ("$SANDBOX"/*) continue ;; esac
+  for tool in "$dir"/*; do
+    name=${tool##*/}
+    case $name in (timeout | gtimeout | gh) continue ;; esac
+    [ -e "$Q_NOTIMEOUT_BIN/$name" ] || ln -s "$tool" "$Q_NOTIMEOUT_BIN/$name" 2>/dev/null
+  done
+done
+IFS=$old_ifs
+FAKE_Q_SLEEP=60
+q_started=$(date +%s)
+run_qissue 'timeout が無くて gh が応答しなくても exit 0 で、エラーを出さない' "$Q_START_HOOK" "$Q_NOTIMEOUT_BIN"
+q_elapsed=$(($(date +%s) - q_started))
+FAKE_Q_SLEEP=''
+expect 'Q-001 予約のキャンセル期限' 'timeout が無くても questions.md の未回答は出す'
+refute '任せた作業の確認事項' 'timeout が無くて gh が詰まったら Issue の見出しは出さない'
+if [ "$q_elapsed" -lt 15 ]; then
+  pass=$((pass + 1)); printf 'ok   [-] timeout が無くても見張りで切り上げる（%s 秒）\n' "$q_elapsed"
+else
+  fail=$((fail + 1)); printf 'FAIL timeout が無くても見張りで切り上げる（%s 秒かかった）\n' "$q_elapsed"
+fi
+run_qissue 'timeout が無くても、gh が応答すれば Issue を出す' "$Q_START_HOOK" "$Q_NOTIMEOUT_BIN"
+expect '- #12 通知の文言をどうするか' 'timeout が無くても Issue を出す'
 
 echo
 echo '=== stop-questions-reminder: 提示忘れの検出 ==='
