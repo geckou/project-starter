@@ -82,11 +82,15 @@ question_issues() {
   # ネットワークが詰まってもセッションの開始を待たせないよう、timeout があれば短く切る
   set -- gh api "$@" "repos/$remote_path/issues?labels=$label&state=open&per_page=50" \
     --jq '.[] | select(.pull_request == null) | "#\(.number) \(.title)"'
+  # gh api は HTTP エラー（404・403・レート制限）のとき、エラーの JSON を標準出力に出して失敗する。
+  # 成功したときだけ出力を使う（失敗の出力を Issue の一覧として文脈に入れない）
   if command -v timeout >/dev/null 2>&1; then
-    timeout 10 "$@" 2>/dev/null || return 0
+    _out=$(timeout 10 "$@" 2>/dev/null) || return 0
   else
-    "$@" 2>/dev/null || return 0
+    _out=$("$@" 2>/dev/null) || return 0
   fi
+  [ -n "$_out" ] && printf '%s\n' "$_out"
+  return 0
 }
 
 issues=$(question_issues)

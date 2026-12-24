@@ -1728,6 +1728,8 @@ cat > "$Q_ISSUE_BIN/gh" <<'FAKEGH'
 # 呼ばれた引数を FAKE_Q_LOG に残し、--jq はフックの代わりにここで適用する
 printf '%s\n' "$*" >> "$FAKE_Q_LOG"
 [ -n "$FAKE_Q_FAIL" ] && { echo 'HTTP 401: Bad credentials (https://api.github.com/)' >&2; exit 1; }
+# 本物の gh api は HTTP エラーのとき、エラーの JSON を標準出力にも出して失敗する
+[ -n "$FAKE_Q_FAIL_STDOUT" ] && { echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
 # ネットワークが詰まった代役。exec で置き換え、timeout の signal が sleep に直接届くようにする
 [ -n "$FAKE_Q_SLEEP" ] && exec sleep "$FAKE_Q_SLEEP"
 [ "$1" = api ] || exit 1
@@ -1769,7 +1771,8 @@ run_qissue() {
   # env の引数は代入の文脈ではないので、空白を含む JSON は引用して渡す
   LAST_OUT=$(cd "$Q_ISSUE_REPO" && env -u GH_REPO -u GH_HOST PATH="$qpath" \
     FAKE_Q_LOG="$Q_ISSUE_LOG" FAKE_Q_ISSUES="$FAKE_Q_ISSUES" FAKE_Q_FAIL="$FAKE_Q_FAIL" \
-    FAKE_Q_REPO="$FAKE_Q_REPO" FAKE_Q_SLEEP="$FAKE_Q_SLEEP" sh "$hook" 2>"$SANDBOX/qissue.err")
+    FAKE_Q_REPO="$FAKE_Q_REPO" FAKE_Q_SLEEP="$FAKE_Q_SLEEP" FAKE_Q_FAIL_STDOUT="$FAKE_Q_FAIL_STDOUT" \
+    sh "$hook" 2>"$SANDBOX/qissue.err")
   status=$?
   Q_ERR=$(cat "$SANDBOX/qissue.err")
   if [ "$status" = 0 ] && [ -z "$Q_ERR" ]; then
@@ -1785,6 +1788,7 @@ FAKE_Q_ISSUES=''
 FAKE_Q_FAIL=''
 FAKE_Q_REPO=''
 FAKE_Q_SLEEP=''
+FAKE_Q_FAIL_STDOUT=''
 Q_ISSUE_QUESTIONS=$Q_ISSUE_REPO/.claude/docs/questions.md
 printf '# q\n\n## 未回答\n\n### Q-001 予約のキャンセル期限\n' > "$Q_ISSUE_QUESTIONS"
 
@@ -1832,6 +1836,12 @@ refute 'HTTP 401' 'gh のエラーを文脈に混ぜない'
 expect 'Q-001 予約のキャンセル期限' 'gh が失敗しても questions.md の未回答は出す'
 refute '任せた作業の確認事項' 'Issue の見出しは出さない'
 FAKE_Q_FAIL=''
+FAKE_Q_FAIL_STDOUT=1
+run_qissue 'gh がエラーの JSON を標準出力に出して失敗しても exit 0'
+refute 'Not Found' 'エラーの JSON を Issue として出さない'
+refute '任せた作業の確認事項' 'エラーのときは Issue の見出しを出さない'
+expect 'Q-001 予約のキャンセル期限' 'エラーのときも questions.md の未回答は出す'
+FAKE_Q_FAIL_STDOUT=''
 
 Q_NOGH_BIN=$SANDBOX/qissue-nogh-bin
 mkdir -p "$Q_NOGH_BIN"
