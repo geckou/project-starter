@@ -11,7 +11,7 @@ set -u
 #   pre-git-guard.sh      PreToolUse(Bash)   git 操作の検証
 #   post-edit-reminder.sh PostToolUse(Edit)  監視パスのリマインド
 #   stop-dod-check.sh     Stop               DoD の自動実行
-#   session-start-questions.sh  SessionStart   未回答の確認事項の抽出
+#   session-start-questions.sh  SessionStart   未回答の確認事項（questions.md と question ラベルの Issue）の抽出
 #   stop-questions-reminder.sh  Stop           確認事項の提示忘れの検出
 #   stop-pr-reminder.sh         Stop           push 済みなのに PR が無い状態の検出
 #
@@ -1710,6 +1710,160 @@ echo
 echo '=== session-start-questions: config.sh が無くても既定値で動く ==='
 run_qstart 'Q-001 予約のキャンセル期限' '既定のパスを読む' \
   "$NOCONFIG/session-start-questions.sh"
+
+
+# 任せた作業の確認事項は `question` ラベルの Issue に積む（.claude/rules/agents.md）。
+# Issue は gh に聞くので、偽の gh を PATH の先頭へ置いて応答を制御する。
+# 探す先は remote の URL で決まるため、専用のリポジトリを作って URL を GitHub の形にする
+Q_ISSUE_REPO=$SANDBOX/qissue-repo
+Q_ISSUE_BIN=$SANDBOX/qissue-bin
+Q_ISSUE_LOG=$SANDBOX/qissue.log
+init_repo "$Q_ISSUE_REPO" production
+git -C "$Q_ISSUE_REPO" remote add origin https://github.com/geckou/derived-app.git
+mkdir -p "$Q_ISSUE_BIN" "$Q_ISSUE_REPO/.claude/docs"
+
+cat > "$Q_ISSUE_BIN/gh" <<'FAKEGH'
+#!/bin/sh
+# gh api [--hostname <ホスト>] repos/<owner>/<repo>/issues?... --jq <filter> の代役。
+# 呼ばれた引数を FAKE_Q_LOG に残し、--jq はフックの代わりにここで適用する
+printf '%s\n' "$*" >> "$FAKE_Q_LOG"
+[ -n "$FAKE_Q_FAIL" ] && { echo 'HTTP 401: Bad credentials (https://api.github.com/)' >&2; exit 1; }
+[ "$1" = api ] || exit 1
+shift
+[ "$1" = --hostname ] && shift 2
+# 探す先・ラベル・状態を取り違えたら、空ではなく失敗で返して気付けるようにする
+case $1 in
+  ("repos/${FAKE_Q_REPO:-geckou/derived-app}/issues?"*) ;;
+  (*) echo "fake gh: 探す先が違います: $1" >&2; exit 1 ;;
+esac
+case $1 in (*labels=question*) ;; (*) exit 1 ;; esac
+case $1 in (*state=open*) ;; (*) exit 1 ;; esac
+shift
+filter=.
+while [ $# -gt 0 ]; do
+  [ "$1" = --jq ] && filter=$2
+  shift
+done
+printf '%s\n' "${FAKE_Q_ISSUES:-[]}" | jq -r "$filter"
+FAKEGH
+chmod +x "$Q_ISSUE_BIN/gh"
+
+# issue_json <番号> <タイトル> [pr]（pr を付けると PR として返す）
+issue_json() {
+  if [ "${3:-}" = pr ]; then
+    jq -n --argjson n "$1" --arg t "$2" '{number: $n, title: $t, pull_request: {url: "x"}}'
+  else
+    jq -n --argjson n "$1" --arg t "$2" '{number: $n, title: $t}'
+  fi
+}
+
+# run_qissue <説明> [フック本体のパス] [PATH]
+# 標準出力を LAST_OUT、標準エラーを Q_ERR に入れる。フックは常に exit 0 で終わること
+run_qissue() {
+  desc=$1
+  hook=${2:-$Q_START_HOOK}
+  qpath=${3:-$Q_ISSUE_BIN:$PATH}
+  : > "$Q_ISSUE_LOG"
+  # env の引数は代入の文脈ではないので、空白を含む JSON は引用して渡す
+  LAST_OUT=$(cd "$Q_ISSUE_REPO" && env -u GH_REPO -u GH_HOST PATH="$qpath" \
+    FAKE_Q_LOG="$Q_ISSUE_LOG" FAKE_Q_ISSUES="$FAKE_Q_ISSUES" FAKE_Q_FAIL="$FAKE_Q_FAIL" \
+    FAKE_Q_REPO="$FAKE_Q_REPO" sh "$hook" 2>"$SANDBOX/qissue.err")
+  status=$?
+  Q_ERR=$(cat "$SANDBOX/qissue.err")
+  if [ "$status" = 0 ] && [ -z "$Q_ERR" ]; then
+    pass=$((pass + 1))
+    printf 'ok   [0] %s\n' "$desc"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL [want 0 got %s] %s\n     err: %s\n' "$status" "$desc" "$Q_ERR"
+  fi
+}
+
+FAKE_Q_ISSUES=''
+FAKE_Q_FAIL=''
+FAKE_Q_REPO=''
+Q_ISSUE_QUESTIONS=$Q_ISSUE_REPO/.claude/docs/questions.md
+printf '# q\n\n## 未回答\n\n### Q-001 予約のキャンセル期限\n' > "$Q_ISSUE_QUESTIONS"
+
+echo
+echo '=== session-start-questions: question ラベルの Issue ==='
+FAKE_Q_ISSUES=$(jq -n --argjson a "$(issue_json 12 '通知の文言をどうするか')" \
+  --argjson b "$(issue_json 13 'PR は出さない' pr)" '[$a, $b]')
+run_qissue 'Issue があっても exit 0 で、標準エラーに何も出さない'
+expect '任せた作業の確認事項' 'Issue の見出しを出す'
+expect '1 件' 'Issue の件数を出す'
+expect '- #12 通知の文言をどうするか' 'Issue の番号とタイトルを出す'
+refute '#13' 'question ラベルの PR は出さない'
+expect 'Q-001 予約のキャンセル期限' 'questions.md の未回答もあわせて出す'
+LAST_OUT=$(cat "$Q_ISSUE_LOG")
+expect 'repos/geckou/derived-app/issues?' 'remote の URL のリポジトリを探す'
+
+rm -f "$Q_ISSUE_QUESTIONS"
+run_qissue 'questions.md が無くても Issue だけは出す'
+expect '- #12 通知の文言をどうするか' 'Issue だけでも出す'
+refute '未回答の確認事項（' 'questions.md の見出しは出さない'
+
+FAKE_Q_ISSUES='[]'
+run_qissue 'Issue も questions.md も無ければ何も出さない'
+if [ -z "$LAST_OUT" ]; then
+  pass=$((pass + 1)); echo 'ok   [-] 出力は空'
+else
+  fail=$((fail + 1)); printf 'FAIL 出力は空\n     out: %s\n' "$LAST_OUT"
+fi
+printf '# q\n\n## 未回答\n\n### Q-001 予約のキャンセル期限\n' > "$Q_ISSUE_QUESTIONS"
+
+# 文脈を食わないよう、出す件数には上限がある
+FAKE_Q_ISSUES=$(i=1; while [ "$i" -le 12 ]; do issue_json "$((100 + i))" "問い $i"; i=$((i + 1)); done | jq -s .)
+run_qissue 'Issue が多くても exit 0'
+expect '- #110 問い 10' '上限までは出す'
+refute '#111' '上限を超えた分は出さない'
+expect 'ほかにもある' '上限を超えたことを伝える'
+
+echo
+echo '=== session-start-questions: Issue を読めないときは黙って飛ばす ==='
+FAKE_Q_ISSUES=$(jq -n --argjson a "$(issue_json 12 '通知の文言をどうするか')" '[$a]')
+FAKE_Q_FAIL=1
+run_qissue 'gh が失敗（未認証など）しても exit 0 で、エラーを出さない'
+refute 'HTTP 401' 'gh のエラーを文脈に混ぜない'
+expect 'Q-001 予約のキャンセル期限' 'gh が失敗しても questions.md の未回答は出す'
+refute '任せた作業の確認事項' 'Issue の見出しは出さない'
+FAKE_Q_FAIL=''
+
+Q_NOGH_BIN=$SANDBOX/qissue-nogh-bin
+mkdir -p "$Q_NOGH_BIN"
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+  [ -d "$dir" ] || continue
+  case $dir in ("$SANDBOX"/*) continue ;; esac
+  for tool in "$dir"/*; do
+    name=${tool##*/}
+    [ "$name" = gh ] && continue
+    [ -e "$Q_NOGH_BIN/$name" ] || ln -s "$tool" "$Q_NOGH_BIN/$name" 2>/dev/null
+  done
+done
+IFS=$old_ifs
+run_qissue 'gh が無くても exit 0 で、エラーを出さない' "$Q_START_HOOK" "$Q_NOGH_BIN"
+expect 'Q-001 予約のキャンセル期限' 'gh が無くても questions.md の未回答は出す'
+refute '任せた作業の確認事項' 'gh が無ければ Issue の見出しは出さない'
+
+git -C "$Q_ISSUE_REPO" remote set-url origin https://gitlab.com/geckou/derived-app.git
+run_qissue 'GitHub 以外のホストの remote でも exit 0'
+LAST_OUT=$(cat "$Q_ISSUE_LOG")
+refute 'api' 'GitHub 以外のホストでは gh を呼ばない'
+
+git -C "$Q_ISSUE_REPO" remote set-url origin https://ghe.example.com/geckou/derived-app.git
+HOOK_PR_GITHUB_HOST=ghe.example.com
+export HOOK_PR_GITHUB_HOST
+run_qissue '設定した GitHub Enterprise ホストでも exit 0'
+expect '- #12 通知の文言をどうするか' '設定した GitHub Enterprise ホストなら Issue を出す'
+LAST_OUT=$(cat "$Q_ISSUE_LOG")
+expect '--hostname ghe.example.com' 'GitHub Enterprise のホストを gh に渡す'
+unset HOOK_PR_GITHUB_HOST
+
+git -C "$Q_ISSUE_REPO" remote set-url origin git@github.com:geckou/derived-app.git
+run_qissue 'config.sh が無くても Issue を読む' "$NOCONFIG/session-start-questions.sh"
+expect '- #12 通知の文言をどうするか' 'config.sh が無くても既定値（origin）で Issue を出す'
 
 echo
 echo '=== stop-questions-reminder: 提示忘れの検出 ==='

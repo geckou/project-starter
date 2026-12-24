@@ -340,9 +340,11 @@ setup_release_protection() {
 #   security        renovate/default.json の vulnerabilityAlerts.labels
 #   task            .github/ISSUE_TEMPLATE/task.yml
 #   from-downstream .github/ISSUE_TEMPLATE/bug_report.yml / improvement.yml
+#   question        任せた作業の確認事項（.claude/rules/agents.md「判断が要る点の積み方」）。
+#                   GitHub の既定のラベルだが、消してある・既定を変えている Organization もある
 #
 # 既にあるラベルには触らない（--force は色と説明を上書きするので使わない）
-REQUIRED_LABELS='template-sync:ededed dependencies:0366d6 security:d93f0b task:ededed from-downstream:ededed'
+REQUIRED_LABELS='template-sync:ededed dependencies:0366d6 security:d93f0b task:ededed from-downstream:ededed question:d876e3'
 
 setup_labels() {
   if ! EXISTING_LABELS=$(gh label list --repo "$REPO" --limit 1000 --json name --jq '.[].name' 2>/dev/null); then
